@@ -1,0 +1,304 @@
+diff --git a/scripts/daemon/channels/claude-code-queue.mjs b/scripts/daemon/channels/claude-code-queue.mjs
+index 744901c..809aa2d 100644
+--- a/scripts/daemon/channels/claude-code-queue.mjs
++++ b/scripts/daemon/channels/claude-code-queue.mjs
+@@ -10,6 +10,7 @@
+ 
+ import { createSeatBook } from "../seat-book.mjs";
+ import { assertPollActive, pollSignal, SEAT_DEADLINE_MS } from '../poll-deadline.mjs';
++import { createInboxGuard } from './inbox-guard.mjs';
+ import { createSeatPoller } from '../seat-poll.mjs';
+ import { homedir } from "node:os";
+ import { join } from "node:path";
+@@ -126,6 +127,7 @@ export function createClaudeCodeQueueChannel({
+ }) {
+   let stopped = false;
+   const book = createSeatBook(now);
++  const guard = createInboxGuard(now);
+   let rosterReasons = new Map();
+   let activePoll = null;
+   let activePollSignal;
+@@ -278,9 +280,10 @@ export function createClaudeCodeQueueChannel({
+       saveSeat(book, { seat, messagingSocket: record.messaging_socket, state: "blocked", reason: `message_store_unreadable:${error.message}` });
+       return;
+     }
+-    let snapshot;
++    let snapshot, cursor;
+     try {
+-      snapshot = readSnapshot(store, team, agent, latestNotifiedCursor(db, seat));
++      cursor = latestNotifiedCursor(db, seat);
++      snapshot = readSnapshot(store, team, agent, cursor, true);
+     } catch (error) {
+       saveSeat(book, { seat, messagingSocket: record.messaging_socket, state: "blocked", reason: `message_store_unreadable:${error.message}` });
+       return;
+@@ -360,8 +363,10 @@ export function createClaudeCodeQueueChannel({
+       return;
+     }
+     seatReachable(team, agent);
+-    if (!snapshot.unread || stopped) {
+-      saveSeat(book, { seat, messagingSocket: socketPath, state: "addressable", reason: source });
++    const target = socketPath;
++    const held = guard.hold(seat, target, cursor, snapshot);
++    if (!snapshot.unread || stopped || held) {
++      saveSeat(book, { seat, messagingSocket: socketPath, state: "addressable", reason: held ? "inbox_coalesced" : source });
+       return;
+     }
+ 
+@@ -402,9 +407,9 @@ export function createClaudeCodeQueueChannel({
+       return;
+     }
+     // A completed socket write is delivery. Keep the snapshot cursor on the
+-    // existing confirmed row; neither inbox reads nor transcript evidence gate
+-    // later nudges for unread messages beyond that cursor.
++    // existing confirmed row. Only the bounded guard may delay the next nudge.
+     setQueueState(db, id, "confirmed");
++    guard.accepted(seat, target, snapshot.upTo);
+     saveSeat(book, { seat, messagingSocket: socketPath, state: "addressable", reason: source });
+   }
+ 
+@@ -450,6 +455,7 @@ export function createClaudeCodeQueueChannel({
+           // Logged once, then dropped: a renamed or departed seat is not kept as a
+           // stale row under its old name until agmsgd restarts (#2050).
+           seatPoller.changeState(key, () => saveSeat(book, { seat: key, state: "unaddressable", reason: "seat_registration_missing" }));
++          guard.forget(key);
+           book.delete(key);
+         }
+       }
+@@ -477,7 +483,7 @@ export function createClaudeCodeQueueChannel({
+     name: 'claude-code',
+     reportTimeout: seatPoller.reportTimeout,
+     seatKind: 'claude_code',
+-    seats: () => book.snapshot(),
++    seats: () => guard.report(book.snapshot()),
+     pollOnce,
+     async stop() {
+       stopped = true;
+diff --git a/scripts/daemon/channels/codex-queue-store.mjs b/scripts/daemon/channels/codex-queue-store.mjs
+index 6172159..ffc7538 100644
+--- a/scripts/daemon/channels/codex-queue-store.mjs
++++ b/scripts/daemon/channels/codex-queue-store.mjs
+@@ -204,7 +204,7 @@ function cursorValue(raw) {
+ 
+ // Uses one read transaction so the cursor never advances past a concurrently
+ // inserted message. Bodies are not selected or returned.
+-export function readUnreadSnapshot(db, team, agent, encodedCursor = "") {
++export function readUnreadSnapshot(db, team, agent, encodedCursor = "", checkPrevious = false) {
+   const cursor = cursorValue(encodedCursor);
+   db.exec("BEGIN;");
+   try {
+@@ -217,25 +217,31 @@ export function readUnreadSnapshot(db, team, agent, encodedCursor = "") {
+     }
+     const tip = db.prepare("SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name='events'), 0) AS n").get().n;
+     const legacyTip = db.prepare("SELECT COALESCE(MAX(id), 0) AS n FROM messages WHERE team = ?").get(team).n;
+-    const eventUnread = db.prepare(`
++    const eventQuery = db.prepare(`
+       SELECT 1 AS yes FROM events e
+       WHERE e.type='message_sent' AND e.team=? AND e.to_agent=?
+         AND e.seq>? AND e.seq<=?
+         AND e.seq>COALESCE((SELECT local_position FROM read_cursors WHERE team=? AND agent=?), 0)
+         AND NOT EXISTS (SELECT 1 FROM events r WHERE r.type='message_read' AND r.team=e.team AND r.agent=? AND r.msg_id=e.id)
+       LIMIT 1
+-    `).get(team, agent, cursor.eventSeq, tip, team, agent, agent);
+-    const legacyUnread = db.prepare(`
++    `);
++    const legacyQuery = db.prepare(`
+       SELECT 1 AS yes FROM messages m
+       WHERE m.team=? AND m.to_agent=? AND m.id>? AND m.id<=? AND m.read_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM events r WHERE r.type='message_read' AND r.team=m.team AND r.agent=? AND r.msg_id=CAST(m.id AS TEXT))
+         AND NOT EXISTS (SELECT 1 FROM events e2 WHERE e2.legacy_id=m.id AND e2.seq>0)
+       LIMIT 1
+-    `).get(team, agent, cursor.legacyId, legacyTip, agent);
++    `);
++    const unread = Boolean(eventQuery.get(team, agent, cursor.eventSeq, tip, team, agent, agent)
++      || legacyQuery.get(team, agent, cursor.legacyId, legacyTip, agent));
++    // Reuse exactly the same read exclusions and the same transaction for both windows.
++    const previousUnread = checkPrevious && unread && !!encodedCursor && Boolean(
++      eventQuery.get(team, agent, 0, cursor.eventSeq, team, agent, agent)
++      || legacyQuery.get(team, agent, 0, cursor.legacyId, agent));
+     db.exec("COMMIT;");
+     return {
+       state: "ok",
+-      unread: Boolean(eventUnread || legacyUnread),
++      unread, ...(checkPrevious ? { previousUnread } : {}),
+       upTo: JSON.stringify({ eventSeq: tip, legacyId: legacyTip }),
+     };
+   } catch (error) {
+diff --git a/scripts/daemon/channels/codex-queue.mjs b/scripts/daemon/channels/codex-queue.mjs
+index a66487c..ddf6293 100644
+--- a/scripts/daemon/channels/codex-queue.mjs
++++ b/scripts/daemon/channels/codex-queue.mjs
+@@ -2,6 +2,7 @@
+ // the local Codex queue. It never writes message data or read cursors.
+ 
+ import { assertPollActive, pollSignal, SEAT_DEADLINE_MS } from '../poll-deadline.mjs';
++import { createInboxGuard } from './inbox-guard.mjs';
+ import { createSeatPoller } from '../seat-poll.mjs';
+ import { createHash } from "node:crypto";
+ import { homedir, hostname } from "node:os";
+@@ -339,6 +340,7 @@ export function createCodexQueueChannel({
+ }) {
+   let stopped = false;
+   const book = createSeatBook(now);
++  const guard = createInboxGuard(now);
+   let rosterReasons = new Map();
+   let activeController = null;
+   let activePoll = null;
+@@ -474,9 +476,10 @@ export function createCodexQueueChannel({
+       return;
+     }
+ 
+-    let snapshot;
++    let snapshot, cursor;
+     try {
+-      snapshot = readSnapshot(store, team, agent, latestNotifiedCursor(db, seat));
++      cursor = latestNotifiedCursor(db, seat);
++      snapshot = readSnapshot(store, team, agent, cursor, true);
+     } catch (error) {
+       saveSeat(book, { seat, thread: record.thread, codexHome: record.codex_home, state: "blocked", reason: `message_store_unreadable:${error.message}` });
+       return;
+@@ -496,8 +499,10 @@ export function createCodexQueueChannel({
+       saveSeat(book, { seat, thread: record.thread, codexHome: record.codex_home, state: "addressable", reason: "shared_codex_home_queue_pending" });
+       return;
+     }
+-    if (!snapshot.unread || stopped) {
+-      saveSeat(book, { seat, thread: record.thread, codexHome: record.codex_home, state: "addressable", reason: bridge.reason });
++    const target = JSON.stringify([record.codex_home, record.thread]);
++    const held = guard.hold(seat, target, cursor, snapshot);
++    if (!snapshot.unread || stopped || held) {
++      saveSeat(book, { seat, thread: record.thread, codexHome: record.codex_home, state: "addressable", reason: held ? "inbox_coalesced" : bridge.reason });
+       return;
+     }
+ 
+@@ -527,6 +532,7 @@ export function createCodexQueueChannel({
+       if (activeController === controller) activeController = null;
+     }
+     recordChildResult(db, id, result);
++    if (result.kind === "queued") guard.accepted(seat, target, snapshot.upTo);
+     if (result.kind === "failed" && result.started === false) {
+       saveSeat(book, { seat, thread: record.thread, codexHome: record.codex_home, state: "addressable", reason: result.reason });
+       return;
+@@ -611,6 +617,7 @@ export function createCodexQueueChannel({
+           // Logged once, then dropped: a renamed or departed seat is not kept as a
+           // stale row under its old name until agmsgd restarts (#2050).
+           seatPoller.changeState(key, () => saveSeat(book, { seat: key, state: "unaddressable", reason: "seat_registration_missing" }));
++          guard.forget(key);
+           book.delete(key);
+         }
+       }
+@@ -639,7 +646,7 @@ export function createCodexQueueChannel({
+   return {
+     name: 'codex',
+     seatKind: 'codex',
+-    seats: () => book.snapshot(),
++    seats: () => guard.report(book.snapshot()),
+     reportTimeout: seatPoller.reportTimeout,
+     pollOnce,
+     async stop() {
+diff --git a/scripts/daemon/channels/inbox-guard.mjs b/scripts/daemon/channels/inbox-guard.mjs
+new file mode 100644
+index 0000000..5e63011
+--- /dev/null
++++ b/scripts/daemon/channels/inbox-guard.mjs
+@@ -0,0 +1,41 @@
++// One outstanding wakeup per destination, independent of the monitor.
++// The durable notification cursor changes only after the usual transport receipt.
++// A lost wakeup must not hide later work indefinitely.
++export const MAX_HOLD_MS = 180_000;
++
++export function createInboxGuard(now) {
++  const rows = new Map();
++  return {
++    accepted(seat, target, cursor) {
++      const old = rows.get(seat);
++      const count = old?.target === target ? old.count : 0;
++      rows.set(seat, { target, cursor, at: now(), count, last: count ? old.last : null, holding: false });
++    },
++    hold(seat, target, cursor, snapshot) {
++      const row = rows.get(seat);
++      if (!row) return false;
++      if (row.target !== target || row.cursor !== cursor) {
++        rows.delete(seat);
++        return false;
++      }
++      const elapsed = now() - row.at;
++      const hold = snapshot.unread && snapshot.previousUnread === true && elapsed >= 0 && elapsed < MAX_HOLD_MS;
++      if (hold && !row.holding) {
++        row.count++;
++        row.last = now();
++      }
++      row.holding = hold;
++      return hold;
++    },
++    forget(seat) { rows.delete(seat); },
++    report(snapshot) {
++      return { ...snapshot, seats: snapshot.seats.map(item => {
++        const row = rows.get(item.seat);
++        return { ...item, inboxGuard: {
++          count: row?.count ?? 0, last: row?.last ?? null,
++          holding: item.reason === 'inbox_coalesced' && !!row?.holding
++        } };
++      }) };
++    }
++  };
++}
+diff --git a/tests/agmsgd_claude_code_queue.test.mjs b/tests/agmsgd_claude_code_queue.test.mjs
+index b57dde3..1b65f25 100644
+--- a/tests/agmsgd_claude_code_queue.test.mjs
++++ b/tests/agmsgd_claude_code_queue.test.mjs
+@@ -468,10 +468,29 @@ test('real unread snapshots suppress already-notified messages without marking t
+   assert.equal(state.sent, 1);
+   store.exec("INSERT INTO events (id,type,team,to_agent) VALUES ('second','message_sent','test','alice');");
+   await channel.pollOnce();
++  assert.equal(state.sent,1);
++  assert.equal(channel.seats().seats[0].inboxGuard.holding,true);
++  assert.equal(store.prepare('SELECT count(*) AS n FROM read_cursors').get().n,0);
++  assert.equal(store.prepare("SELECT count(*) AS n FROM events WHERE type='message_read'").get().n,0);
++  assert.equal(JSON.parse(db.prepare('SELECT up_to FROM beta_claude_queue ORDER BY id DESC LIMIT 1').get().up_to).eventSeq,1);
++  // Simulate the recipient reading only the original batch. New work must wake it.
++  store.exec("INSERT INTO read_cursors VALUES ('test','alice',1)");
++  await channel.pollOnce();
+   assert.equal(state.sent, 2);
+   assert.equal(store.prepare("SELECT count(*) AS n FROM events WHERE type='message_read'").get().n, 0);
+-  assert.equal(store.prepare('SELECT count(*) AS n FROM read_cursors').get().n, 0);
++  assert.equal(store.prepare('SELECT local_position AS n FROM read_cursors').get().n, 1);
+   assert.deepEqual(JSON.parse(db.prepare('SELECT up_to FROM beta_claude_queue ORDER BY id DESC LIMIT 1').get().up_to), { eventSeq: 2, legacyId: 0 });
++
++  store.exec("INSERT INTO events (id,type,team,to_agent) VALUES ('third','message_sent','test','alice');");
++  state.hours=179/3600;
++  await channel.pollOnce();
++  assert.equal(state.sent,2);
++  state.hours=180/3600;
++  await channel.pollOnce();
++  assert.equal(state.sent,3);
++  state.hours=1;
++  await channel.pollOnce();
++  assert.equal(state.sent,3, 'no periodic wakeups without new work');
+   await channel.stop();
+ });
+ 
+diff --git a/tests/agmsgd_codex_queue.test.mjs b/tests/agmsgd_codex_queue.test.mjs
+index cdb9fc0..3bc3143 100644
+--- a/tests/agmsgd_codex_queue.test.mjs
++++ b/tests/agmsgd_codex_queue.test.mjs
+@@ -521,6 +521,21 @@ test('Codex channel advances accepted snapshots while reserving only active writ
+ 
+   await channel.pollOnce();
+   assert.equal(queued.length, 1, 'the confirmed cursor prevents another nudge for the same unread snapshot');
++  const burst = new DatabaseSync(path.join(storageDir, 'messages.db'));
++  for (let i=1; i<=11; i++) {
++    burst.prepare("INSERT INTO messages (id,team,to_agent) VALUES (?, 'alpha','alice')").run(i);
++    await channel.pollOnce();
++  }
++  assert.equal(queued.length,1);
++  const held=channel.seats().seats[0].inboxGuard;
++  assert.equal(held.holding,true);
++  assert.equal(held.count,1);
++  assert.equal(burst.prepare('SELECT count(*) AS n FROM messages WHERE read_at IS NULL').get().n,11);
++  burst.exec("UPDATE messages SET read_at='read'");
++  await channel.pollOnce();
++  assert.equal(channel.seats().seats[0].inboxGuard.holding,false);
++  assert.equal(queued.length,1);
++  burst.close();
+   await channel.stop();
+ 
+   const windowsChannel = createCodexQueueChannel({

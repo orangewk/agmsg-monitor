@@ -1,0 +1,12 @@
+*
+!.gitignore
+!README.md
+!LICENSE.agmsg
+!index.html
+!agmsg-monitor.cmd
+!monitor.mts
+!flow.mts
+!flow.test.mts
+!empty-inbox.mts
+!empty-inbox.test.mts
+!agmsg-v1.9.5-inbox-guard.patch

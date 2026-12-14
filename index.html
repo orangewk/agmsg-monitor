@@ -1,0 +1,974 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agmsg · 配信モニター</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#10151d;color:#e8edf5;font:14px/1.55 "Yu Gothic UI",sans-serif}
+main{max-width:1160px;margin:auto;padding:26px 4vw}
+header,.row,footer{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header{padding-bottom:24px;border-bottom:1px solid #313b49}
+strong{font:700 24px Consolas,monospace;letter-spacing:-1px}
+strong span,.good{color:#68e0bd}
+select,button{background:#202b39;border:1px solid #374557;color:inherit;border-radius:7px;padding:8px 12px;font:inherit;cursor:pointer}
+button:hover,select:hover{border-color:#68e0bd}
+.push{margin-left:auto}
+small,footer,time,.muted{color:#a1afc1;font-size:13px}
+h1{font-size:26px;margin:0}
+h2{font-size:16px;margin:0 0 15px}
+#health{margin:28px 0 18px}
+#notice,.warn{color:#ffba75;overflow-wrap:anywhere}
+.grid{display:grid;grid-template-columns:1fr 1.18fr;gap:18px;margin-top:22px}
+section{border:1px solid #303c4c;background:#18212d;border-radius:14px;padding:20px;min-width:0}
+section+section{margin-top:18px}
+.item{padding:13px 0;border-top:1px solid #2b3746;overflow-wrap:anywhere}
+.name{font:600 15px Consolas,monospace;overflow-wrap:anywhere}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:currentColor;margin-right:8px}
+#bars{display:flex;gap:4px;height:92px;align-items:end;border-bottom:1px solid #4b596b}
+.bar{background:#64d7b7;flex:1;border-radius:3px 3px 0 0;min-width:0}
+.bar:hover{background:#fff}
+.axis{display:flex;justify-content:space-between;margin-top:6px}
+#history{max-height:480px;overflow:auto;padding-right:8px}
+.flow{display:grid;grid-template-columns:95px 1fr 22px 1fr;gap:8px;align-items:center}
+time{font:13px Consolas,monospace;white-space:pre-line}
+footer{margin:20px 0}
+[hidden]{display:none}
+@media(max-width:760px){.grid{grid-template-columns:1fr}section{padding:14px}header{gap:8px}.flow{grid-template-columns:72px 1fr 14px 1fr}h1{font-size:21px}}
+#atlas{padding:0;overflow:hidden;background:radial-gradient(ellipse at 50% 43%,#123345,#0c1928 68%);border-color:#345064}
+#atlas .row{padding:14px 18px;gap:8px}
+#atlas h2{margin:0}
+#atlas button{padding:6px 11px;border-radius:20px;font-size:13px}
+#chart{display:block;width:100%;max-width:580px;margin:auto;touch-action:manipulation}
+#chart text{font-family:Consolas,monospace;fill:#f1f8ff;text-anchor:middle;pointer-events:none}
+#chart g[role]{cursor:pointer;outline-offset:3px}
+#chart g[role]:focus-visible{outline:2px solid white}
+#readout{background:#0c1622aa;padding:13px 15px;text-align:center;font:600 14px/1.7 Consolas,monospace;overflow-wrap:anywhere}
+#readout small{display:block;font:12px/1.8 system-ui}
+#atlas .legend{justify-content:center;padding:9px;font-size:12px;color:#acbfd1}
+@media(max-width:600px){
+  main{padding:14px 3vw}
+  header small,#version{display:none}
+  header{padding-bottom:12px}
+  #health{margin:15px 0;gap:6px}
+  h1{font-size:17px}
+  #team{max-width:41%}
+  #atlas .row{padding:12px 10px}
+}
+#atlasNav{display:flex;gap:6px;align-items:center;margin-bottom:12px}
+#atlasNav button{border-radius:24px;font-size:13px;padding:7px 14px}
+#atlasNav button[aria-pressed=true]{background:#86efd3;color:#0b2432;border-color:transparent;font-weight:bold}
+#detailTab{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#space{background:radial-gradient(ellipse at 50% 50%,#1a3948,#091624 75%);overflow:hidden;padding:0}
+#space h2{padding:16px 16px 0;margin:0}
+#space p{margin:0;padding:12px;color:#afc4d2;text-align:center;font-size:12px}
+#sky{display:block;width:100%;max-width:620px;margin:auto;touch-action:manipulation}
+#sky g[role]{cursor:pointer}
+#sky g[role]:hover .planet{stroke:white;stroke-width:2}
+#sky text{fill:#edfaff;text-anchor:middle;font-family:Consolas,monospace}
+#sky .stats{fill:#a6c9d8;font-size:11px}
+#calls{margin:0 0 14px;padding:0 14px;background:#18232f;border:1px solid #344555;border-radius:13px}
+#calls summary{cursor:pointer;padding:12px 0;font-weight:bold}
+#calls.active{background:#30241f;border-color:#dd8641;color:#ffb570}
+#calls .message{white-space:pre-wrap;overflow-wrap:anywhere;color:#f4f6fa;max-height:14em;overflow:auto;margin:10px 0}
+#calls .urgent{color:#ff908c}
+#calls .item{border-color:#53606a}
+#calls small{display:block;margin:6px 0}
+#calls button{font-size:13px}
+#chats{margin:0 0 14px;border:1px solid #32545a;border-radius:13px;padding:0 14px;background:#14272f}
+#chats summary{cursor:pointer;font-weight:bold;padding:12px 0;color:#8debd5}
+#loops{border:1px solid #344555;border-radius:13px;padding:0 14px;margin:0 0 14px;background:#17202c}
+#loops summary{cursor:pointer;padding:12px 0;font-weight:bold}
+#loops.active{background:#2c1e26;border-color:#ba6373}
+#loops.active summary,#loops b{color:#ff9caa}
+#loops small{display:block;margin:0 0 10px;overflow-wrap:anywhere}
+#loops .item{border-color:#553743}
+#loops .row{gap:6px}
+#loops .name{min-width:0}
+#loops .item small{margin:5px 0}
+#chatList .row{flex-wrap:nowrap;gap:8px}
+#chatList .row>div,#members .row>div{min-width:0}
+#chatList small{display:block;overflow-wrap:anywhere}
+.chatLink{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 12px;border-radius:10px;white-space:nowrap;text-decoration:none;font-weight:600;color:#82efd4;border:1px solid #397363;background:#133b38}
+.chatLink.claude{color:#ffbf94;background:#382923;border-color:#885438}
+.chatLink:hover,.chatLink:focus-visible{outline:2px solid currentColor}
+#agentChat:not(:empty){padding:10px 0;justify-content:center;overflow-wrap:anywhere}
+.wave{fill:none;stroke:#ff9d45;stroke-width:2;transform-box:fill-box;transform-origin:center}
+@media(prefers-reduced-motion:no-preference){.wave{animation:signal 2s ease-out infinite}}
+@keyframes signal{from{transform:scale(.9);opacity:1}to{transform:scale(1.38);opacity:.12}}
+#office{margin:16px 0}
+#office h2{margin:0;font-size:20px;letter-spacing:.04em}
+#metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:10px}
+#metrics button{background:#182431;text-align:left;padding:10px 12px;border-radius:12px;border-top:2px solid currentColor;font-size:13px;line-height:1.4}
+#metrics b{display:block;font:600 27px/1.3 Consolas,monospace}
+#metrics button:nth-child(1){color:#ffb3a2}
+#metrics button:nth-child(2){color:#ffd193}
+#metrics button:nth-child(3){color:#c9b5ff}
+#metrics button:nth-child(4){color:#78e6c6}
+#flow,#auto{margin:0 0 14px;border:1px solid #394453;border-radius:13px;background:#18212d;padding:0 14px}
+#flow summary,#auto summary{font-weight:bold;padding:12px 0;cursor:pointer}
+#flow.active{border-color:#cf9554}
+#flow.active summary{color:#ffd193}
+#flow small,#flowStatus{display:block;margin:0 0 10px;overflow-wrap:anywhere}
+#flow .row small{margin:0}
+#extraFlags summary{color:#b4d9e9;font-size:13px}
+.flagRow .row small.push{max-width:52%}
+#auto summary{color:#78e6c6}
+#auto small{display:block;margin-bottom:10px}
+.flagRow{padding:10px 0;border-top:1px solid #334152;overflow-wrap:anywhere}
+.flagRow .row{gap:8px}
+.flagRow .name{padding:7px 0;font-size:14px}
+.flagRow button{min-height:44px}
+#office small{font-size:12px}
+#office #scope{margin-left:auto}
+#atAGlance{margin-top:7px;display:block}
+summary:focus-visible,button:focus-visible{outline:2px solid #98eeda}
+@media(max-width:600px){
+  #metrics{gap:5px}
+  #metrics button{font-size:12px;padding:9px 5px;text-align:center}
+  #metrics b{font-size:23px}
+  header{gap:7px}
+  header strong{font-size:20px}
+  #team{max-width:44%}
+  #health{margin:10px 0;gap:4px}
+  #state{font-size:14px}
+  #notice{font-size:12px}
+}
+</style>
+<main>
+<header><strong><span>↗</span> agmsg</strong><small>配信モニター</small>
+<select id="team" class="push" aria-label="チーム" disabled><option value="">取得中…</option></select>
+<button id="refresh">更新</button></header>
+<div class="row" id="health"><h1 id="state">配信状態を確認中…</h1><small id="version"></small><small class="push" id="stamp"></small></div>
+<p id="notice" role="status"></p>
+<div id="office">
+<div class="row"><h2>全社の状況</h2><small id="scope">全チームを確認中</small></div>
+<div id="metrics">
+<button data-panel="calls">判断待ち<b id="decisions">…</b></button>
+<button data-panel="flow">詰まり候補<b id="stuck">…</b></button>
+<button data-panel="loops">異常候補<b id="issues">…</b></button>
+<button data-panel="auto">自動集約<b id="batches">…</b></button>
+</div>
+<small id="atAGlance"></small>
+</div>
+<details id="calls">
+<summary id="badge" aria-live="polite">__RECIPIENT__ 宛てを確認中…</summary>
+<small id="callStatus"></small>
+<div id="waiting"></div>
+<details><summary id="archiveCount">対応済み</summary><div id="archive"></div></details>
+<small>「対応済み」はこの地図に記録されます。承認や返信は呼び出し元で行ってください。</small>
+<small>判断待ちは __RECIPIENT__ 宛ての未対応のうち、【承認】【判断】【質問】【相談】で始まる連絡です。会話リンクは現在の担当者を示します。</small>
+</details>
+<div id="content" hidden>
+<details id="flow">
+<summary id="flowTitle">全チームの未読と返信を確認中…</summary>
+<div id="flowList"></div>
+<details id="extraFlags" hidden><summary id="extraTitle"></summary><div id="moreFlags"></div></details>
+<small id="flowStatus" role="status"></small>
+<small>未読は宛先ごとにまとめ、最も古い未読が15分以上なら表示します。双方に未読がある場合は1組にまとめます。返信待ちは直近100通・24時間以内の依頼や質問に15分以上、相手から連絡がない場合です。別の場所での返信は分かりません。</small>
+</details>
+<details id="loops">
+<summary id="loopTitle">空振りループを確認中</summary>
+<div id="loopList"></div>
+<div id="repeatList"></div>
+<small id="coverage"></small>
+<small>空振りは直近24時間・各会話の末尾8 MiBで、通知後の受信箱が3回連続で空だった場合です。同文の反復は15分以内に同じ相手へ同じ内容を3回送った場合です。</small>
+</details>
+<details id="auto">
+<summary id="autoTitle">通知の自動集約を確認中</summary>
+<div id="guardList"></div>
+</details>
+<details id="chats">
+<summary id="chatCount">会話を開く</summary>
+<small>全チームの現在の配信先です。会話を開いても「対応済み」にはなりません。</small>
+<div id="chatList"></div>
+</details>
+<nav id="atlasNav"><button id="wideTab" aria-pressed="true">✧ 全社地図</button><button id="detailTab" aria-pressed="false"></button></nav>
+<section id="space">
+<h2>チーム星図　<small id="teamCount"></small></h2>
+<svg id="sky" aria-label="チームを選んで交信地図へ"></svg>
+<p>左の数字は詰まり・反復候補、右は __RECIPIENT__ 宛て。星をタップするとチームの交信地図に移ります。件数は直近100通のうち過去60分です。</p>
+</section>
+<div id="detail" hidden>
+<section id="atlas">
+<div class="row"><h2>交信地図</h2><small id="sample"></small>
+<button id="resetMap" class="push" hidden>全員</button><button id="play" class="push">▶ 再生</button></div>
+<svg id="chart" viewBox="0 0 360 304" aria-label="交信地図。名前をタップして絞り込み"></svg>
+<div class="row legend"><span class="good">● Codex</span>　<span class="warn">● Claude Code</span>　太い線ほど送信多数</div>
+<div id="readout" aria-live="polite"></div>
+<div class="row" id="agentChat"></div>
+</section>
+<section>
+<div class="row"><h2 style="margin:0">エージェントの未読</h2><button id="inspect" class="push">未読を調べる</button></div>
+<p id="checked" class="muted" role="status">チーム全員の未読件数と最古の送信時刻を確認できます。</p>
+<div id="unread"></div>
+</section>
+<section>
+<div class="row"><h2>送信数　<span id="total" class="good"></span></h2><small class="push">直近100件のうち過去60分 · 1分ごと</small></div>
+<div id="bars"></div><small class="axis"><span>60分前</span><span>30分前</span><span>現在</span></small>
+</section>
+<div class="grid">
+<div>
+<section><h2>通知の配信先　<small id="count"></small></h2><div id="members"></div></section>
+<section><h2>Codex の通知確認待ち</h2><div id="pending"></div>
+<details><summary style="cursor:pointer;margin-top:12px" id="expiredCount"></summary>
+<small>全チームの期限切れ記録（最新100件）から抽出。時刻は通知の作成時刻です。</small>
+<div id="expired"></div></details></section>
+</div>
+<div><section>
+<div class="row"><h2>送信履歴</h2><select class="push" id="filter" aria-label="送受信者"></select></div>
+<p class="muted" id="summary"></p><div id="history"></div>
+</section></div>
+</div>
+</div>
+</div>
+<footer>agmsg195 · このPCと iPhone　／　15秒ごとに更新　／　時刻は日本時間</footer>
+</main>
+<script>
+const byId = id => document.getElementById(id)
+const clock = new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit',second:'2-digit'})
+const day = new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',month:'numeric',day:'numeric'})
+function date(value){
+  if(typeof value==='string' && /^\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(\.\d+)?$/.test(value)) value=value.replace(' ','T')+'Z'
+  return new Date(value)
+}
+function timestamp(value){
+  const instant=date(value)
+  return isNaN(instant)?'時刻不明':day.format(instant)+'\n'+clock.format(instant)
+}
+function el(tag,text,style=''){
+  const node=document.createElement(tag)
+  node.textContent=text
+  node.className=style
+  return node
+}
+function options(id,values,selected){
+  const control=byId(id)
+  control.replaceChildren(...values.map(value=>new Option(value||'全員',value)))
+  if(values.includes(selected)) control.value=selected
+}
+let snapshot
+const chart=byId('chart')
+const play=byId('play')
+const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)')
+let replayTimer
+let mapKey
+let paths=new Map()
+function svg(parent,tag,attrs){
+  const element=document.createElementNS('http://www.w3.org/2000/svg',tag)
+  for(const [key,value] of Object.entries(attrs)) element.setAttribute(key,value)
+  parent.append(element)
+  return element
+}
+function routeKey(from,to){
+  return JSON.stringify([from,to])
+}
+function agentColor(type){
+  if(/agmsg-app/i.test(type)) return '#ffa24d'
+  if(/codex/i.test(type)) return '#69efcc'
+  if(/claude/i.test(type)) return '#ffb27e'
+  return '#b5aeff'
+}
+// Fill adjacent groups of three, starting with the strongest remaining pair.
+function clustered(names,events){
+  const weights=new Map(names.map(name=>[name,new Map()]))
+  for(const {from,to} of events){
+    if(from===to||!weights.has(from)||!weights.has(to)) continue
+    for(const [a,b] of [[from,to],[to,from]]){
+      const edges=weights.get(a)
+      edges.set(b,(edges.get(b)||0)+1)
+    }
+  }
+  const remaining=new Set(names)
+  const order=[]
+  while(remaining.size){
+    const group=[]
+    while(remaining.size&&group.length<3){
+      let best,score=-1
+      for(const name of remaining){
+        const edges=weights.get(name)
+        const affinity=group.reduce((sum,peer)=>sum+(edges.get(peer)||0),0)
+        let strongest=0
+        for(const [peer,count] of edges) if(remaining.has(peer)) strongest=Math.max(strongest,count)
+        const value=affinity*101+strongest
+        if(value>score){best=name;score=value}
+      }
+      remaining.delete(best)
+      group.push(best)
+    }
+    order.push(...group)
+  }
+  return order
+}
+function position(index,count,cy){
+  if(count<=4){
+    const left=index%2===0
+    const rows=left?Math.ceil(count/2):Math.floor(count/2)
+    return {x:count===1?180:left?80:280,y:rows===1?cy:index<2?66:2*cy-66}
+  }
+  if(count<=10){
+    const angle=2*Math.PI*index/count-Math.PI/2
+    return {x:180+126*Math.cos(angle),y:cy+147*Math.sin(angle)}
+  }
+  const row=Math.floor(index/3)
+  const col=index%3
+  const width=Math.min(3,count-row*3)
+  return {x:180+(col-(width-1)/2)*116,y:44+row*112+(col===1?18:0)}
+}
+function drawMap(chosen){
+  const names=Array.from(byId('filter').options,option=>option.value).filter(Boolean).sort()
+  const events=snapshot.messages||[]
+  const seats=snapshot.daemon?.seats.filter(s=>s.team===snapshot.team)||[]
+  const callers=new Set(openCalls().filter(call=>call.team===snapshot.team).map(call=>call.from))
+  const key=JSON.stringify([snapshot.team,chosen,names,events,seats,snapshot.members,...callers])
+  if(key===mapKey) return
+  mapKey=key
+  chart.replaceChildren()
+  paths.clear()
+  const compact=names.length>4
+  const height=!compact?304:names.length<=10?400:Math.ceil(names.length/3)*112+16
+  chart.setAttribute('viewBox','0 0 360 '+height)
+  const cy=height/2
+  const grid=svg(chart,'g',{fill:'none',stroke:'#82c7dc','stroke-opacity':.13})
+  for(let r=36;r<=216;r+=36) svg(grid,'circle',{cx:180,cy,r,'stroke-dasharray':r%72?'2 4':'none'})
+  for(let angle=0;angle<180;angle+=30){
+    svg(grid,'path',{d:'M180 -80 V'+(height+80),transform:'rotate('+angle+' 180 '+cy+')'})
+  }
+  for(let i=0;i<125;i++){
+    svg(grid,'circle',{cx:(i*137.51)%360,cy:(i*i*7.13)%height,r:i%5?.6:1,fill:'#9abfd2',opacity:.35,stroke:'none'})
+  }
+  const points=new Map()
+  const ordered=names.length>10?clustered(names,events):names
+  ordered.forEach((name,index)=>{
+    const type=seats.find(s=>s.name===name)?.label||snapshot.members?.find(m=>m.name===name)?.types.join()||''
+    points.set(name,{...position(index,names.length,cy),color:agentColor(type)})
+  })
+  const routes=new Map()
+  for(const event of events){
+    const id=routeKey(event.from,event.to)
+    const route=routes.get(id)||{from:event.from,to:event.to,count:0}
+    route.count++
+    routes.set(id,route)
+  }
+  for(const [id,{from,to,count}] of routes){
+    const a=points.get(from), b=points.get(to)
+    if(!a||!b) continue
+    const dx=b.x-a.x, dy=b.y-a.y
+    const length=Math.hypot(dx,dy)
+    const curve=length?'M'+a.x+' '+a.y+' Q'+((a.x+b.x)/2-dy*44/length)+' '+((a.y+b.y)/2+dx*44/length)+' '+b.x+' '+b.y:
+      'M'+a.x+' '+a.y+' c-65 -40 65 -40 0 0'
+    const active=!chosen||from===chosen||to===chosen
+    const group=svg(chart,'g',{opacity:active?1:.09})
+    const width=1+Math.sqrt(count)*1.1
+    const track=svg(group,'path',{d:curve,stroke:a.color,fill:'none','stroke-width':width,opacity:.45})
+    const distance=track.getTotalLength()
+    const mid=track.getPointAtLength(distance*.61)
+    const next=track.getPointAtLength(distance*.61+1)
+    const angle=Math.atan2(next.y-mid.y,next.x-mid.x)*180/Math.PI
+    svg(group,'path',{d:'M-5 -4 L5 0 L-5 4 Z',fill:a.color,transform:'translate('+mid.x+' '+mid.y+') rotate('+angle+')'})
+    paths.set(id,{curve,group,color:a.color,track})
+  }
+  for(const [name,{x,y,color}] of points){
+    const selected=chosen===name
+    const node=svg(chart,'g',{role:'button',tabindex:0,'aria-label':name,'aria-pressed':selected,transform:'translate('+x+' '+y+')'})
+    const above=names.length<=10&&y<cy-1
+    const labelY=compact?(above?-25:33):(above?-35:43)
+    svg(node,'rect',{x:-32,y:above?-40:-22,width:64,height:64,fill:'transparent'})
+    const marker=svg(node,'g',{transform:compact?'scale(.72)':'scale(1)'})
+    svg(marker,'circle',{r:26,fill:color,opacity:.08})
+    svg(marker,'circle',{r:19,stroke:color,'stroke-width':selected?3:1,fill:'#102434'})
+    svg(marker,'circle',{r:10,fill:color,opacity:.18})
+    svg(marker,'circle',{r:5,fill:color})
+    if(callers.has(name)) svg(marker,'circle',{r:23,class:'wave'})
+    const label=svg(node,'text',{y:labelY,'font-weight':700,'font-size':compact?12:14,stroke:'#0c1928','stroke-width':4,'paint-order':'stroke'})
+    label.style.pointerEvents='auto'
+    label.textContent=name
+    const limit=compact?(names.length<=10?72:104):134
+    if(label.getComputedTextLength()>limit){
+      label.setAttribute('textLength',limit)
+      label.setAttribute('lengthAdjust','spacingAndGlyphs')
+    }
+    node.onclick=()=>selectAgent(selected?'':name)
+    node.onkeydown=e=>{
+      if(e.key==='Enter'||e.key===' '){e.preventDefault();node.onclick()}
+    }
+  }
+}
+function highlight(event,title){
+  const readout=byId('readout')
+  readout.replaceChildren()
+  if(!event){
+    readout.textContent=snapshot.messages?'送信履歴なし':'履歴を取得できません'
+    return
+  }
+  readout.append(el('small',title+'　'+timestamp(event.at)),event.from+'  →  '+event.to)
+  const current=paths.get(routeKey(event.from,event.to))
+  for(const route of paths.values()) route.track.setAttribute('opacity',route===current ? .95 : .45)
+  if(!current||reduceMotion.matches) return
+  for(const radius of [8,3.5]){
+    const dot=svg(current.group,'circle',{r:radius,fill:radius===8?current.color:'white',opacity:radius===8?.32:1})
+    const motion=svg(dot,'animateMotion',{path:current.curve,dur:'1s',begin:'indefinite',fill:'freeze'})
+    motion.beginElement()
+    setTimeout(()=>dot.remove(),1050)
+  }
+}
+function selectAgent(name){
+  byId('filter').value=name
+  historyList()
+}
+function stopReplay(){
+  clearInterval(replayTimer)
+  replayTimer=undefined
+  play.textContent='▶ 再生'
+}
+function filteredEvents(){
+  const chosen=byId('filter').value
+  return snapshot.messages?.filter(m=>!chosen||m.from===chosen||m.to===chosen)
+}
+play.onclick=()=>{
+  if(replayTimer){stopReplay();highlight(filteredEvents()?.[0],'最新');return}
+  const sequence=filteredEvents().slice().reverse()
+  let index=0
+  play.textContent='Ⅱ 停止'
+  function step(){
+    if(index===sequence.length){stopReplay();highlight(filteredEvents()?.[0],'最新');return}
+    highlight(sequence[index],'再生 '+(index+1)+' / '+sequence.length)
+    index++
+  }
+  step()
+  replayTimer=setInterval(step,1250)
+}
+byId('resetMap').onclick=()=>selectAgent('')
+function chatLink(seat){
+  const link=el('a',seat.label+' ↗','chatLink push'+(seat.label==='Claude Code'?' claude':''))
+  link.href=seat.chat
+  link.rel='noreferrer noopener'
+  link.setAttribute('aria-label',seat.team+' の '+seat.name+' の会話を '+seat.label+' で開く')
+  link.onclick=event=>{
+    if(!snapshot||Date.now()-snapshot.at>30000){
+      event.preventDefault()
+      byId('notice').textContent='接続先を更新します。更新後にもう一度タップしてください。'
+      refresh()
+    }
+  }
+  return link
+}
+let loopKey='',flowKey='',flowData=null,flowError=false,callPartial=false
+for(const button of document.querySelectorAll('#metrics button')){
+  button.onclick=()=>{
+    const panel=byId(button.dataset.panel)
+    if(panel.closest('[hidden]')) return
+    panel.open=true
+    panel.scrollIntoView({block:'start'})
+  }
+}
+function chatFor(team,name){
+  const matches=snapshot?.daemon?.seats.filter(s=>s.team===team&&s.name===name&&s.chat)||[]
+  return matches.length===1?matches[0]:null
+}
+function flagRow(f){
+  const article=el('article','','flagRow')
+  const label={unread:'未読 '+f.count+' 通',mutual:'双方に未読 · 相互待ちの可能性',reply:'返信待ちの可能性',repeat:'同じ内容を3回送信'}[f.kind]
+  const minutes=Math.max(0,Math.floor((Date.now()-date(f.at))/60000))
+  const age=(f.kind==='unread'?'最古 ':'')+(minutes<60?minutes+'分前':Math.floor(minutes/60)+'時間'+minutes%60+'分前')
+  const row=el('div','','row')
+  row.append(el('b',label,'warn'),el('small',age,'push'))
+  article.append(row,el('div',(f.sources?.join('、')||f.from)+(f.kind==='mutual'?' ↔ ':' → ')+f.to,'name'))
+  const actions=el('div','','row')
+  const name=f.kind==='repeat'?f.from:f.to
+  const detail=el('button',f.team+' ↗')
+  detail.setAttribute('aria-label',f.team+' の地図で '+name+' を表示')
+  detail.onclick=async()=>{
+    await enterTeam(f.team)
+    if(!wide&&snapshot.team===f.team){
+      if([...byId('filter').options].some(o=>o.value===name)) selectAgent(name)
+      byId('atlas').scrollIntoView({block:'start'})
+    }
+  }
+  actions.append(detail)
+  const target=chatFor(f.team,name)
+  if(target) actions.append(chatLink(target))
+  else {
+    const routes=snapshot?.daemon?.seats.filter(s=>s.team===f.team&&s.name===name)||[]
+    const absent=routes.length>0&&routes.every(s=>s.reason==='role_session_missing')
+    actions.append(el('small',absent?'担当の会話が未登録':'会話リンクなし',absent?'warn push':'push'))
+  }
+  article.append(actions)
+  return article
+}
+function showFlow(){
+  const groups=flowData?.groups||[]
+  const failed=(snapshot?.teams||[]).filter(team=>{
+    const g=groups.find(g=>g.team===team)
+    return !g||g.unread===null||!g.messages||!g.members
+  })
+  const flags=groups.flatMap(g=>g.flags.map(f=>({...f,team:g.team}))).sort((a,b)=>date(a.at)-date(b.at))
+  const waits=[],recipients=new Map()
+  for(const flag of flags){
+    if(flag.kind==='repeat') continue
+    if(flag.kind!=='unread'){waits.push(flag);continue}
+    const key=JSON.stringify([flag.team,flag.to])
+    const group=recipients.get(key)
+    if(group){group.sources.push(flag.from);group.count+=flag.count}
+    else{
+      const entry={...flag,sources:[flag.from]}
+      recipients.set(key,entry)
+      waits.push(entry)
+    }
+  }
+  const repeats=flags.filter(f=>f.kind==='repeat')
+  const key=JSON.stringify(waits.map(f=>[f.team,f.kind,f.from,f.to,f.at]))
+  if(key!==flowKey) byId('flow').open=waits.length>0
+  flowKey=key
+  byId('flow').classList.toggle('active',!!waits.length)
+  const unread=groups.reduce((n,g)=>n+(g.unread||0),0)
+  const mark=flowError||failed.length?'*':''
+  byId('stuck').textContent=flowData?waits.length+mark:flowError?'—':'…'
+  byId('flowTitle').textContent=flowData?'詰まり候補 '+waits.length+' 件　未読 '+unread+' 通'+(mark?' · 一部未確認':''):flowError?'詰まりの取得に失敗':'全チームの未読と返信を確認中…'
+  byId('flowList').replaceChildren(...waits.slice(0,3).map(flagRow))
+  byId('extraFlags').hidden=waits.length<=3
+  byId('extraTitle').textContent='残り '+Math.max(0,waits.length-3)+' 件を表示'
+  byId('moreFlags').replaceChildren(...waits.slice(3).map(flagRow))
+  byId('repeatList').replaceChildren(...repeats.map(flagRow))
+  byId('flowStatus').textContent=flowError?'取得失敗。前回分があれば表示しています。':!flowData?'':clock.format(flowData.at)+' 確認'+(failed.length?'　未確認 '+failed.join('、'):'　全チーム確認済み')
+  const incomplete=snapshot?.daemon?.seats.some(s=>'inboxScan' in s&&(!s.inboxScan||s.inboxScan.partial))
+  byId('atAGlance').textContent=[callPartial?'__RECIPIENT__ 宛て':'',flowError?'詰まり':flowData&&failed.length?failed.join('、'):'',incomplete||!snapshot?.daemon?'空振り':''].filter(Boolean).join('・').replace(/^(.+)$/,'* 一部未確認　$1')
+  return repeats
+}
+function showLoops(service){
+  const repeats=showFlow()
+  const seats=(service?.seats||[]).filter(s=>'inboxScan' in s)
+  const guards=seats.filter(s=>s.inboxGuard)
+  const holding=guards.filter(s=>s.inboxGuard.holding)
+  const batches=guards.reduce((sum,s)=>sum+s.inboxGuard.count,0)
+  const running=service?.text?.startsWith('agmsgd is running')&&guards.length>0
+  const status=running?'通知の集約 '+(holding.length?'処理中 '+holding.length+' 件':'有効')+' · 起動後 '+batches+' 回':'通知の集約状態を確認できません'
+  const guardList=byId('guardList')
+  byId('batches').textContent=running?batches:'—'
+  byId('autoTitle').textContent=running?'自動集約 ON　'+batches+' 回'+(holding.length?' · 集約中 '+holding.length+' 件':''):'自動集約の状態を確認できません'
+  guardList.replaceChildren(el('small',status,running?'good':'warn'))
+  for(const s of guards.filter(s=>s.inboxGuard.count)){
+    const g=s.inboxGuard
+    guardList.append(el('small',s.team+' / '+s.name+'　'+g.count+' 回 · '+day.format(g.last)+' '+clock.format(g.last)+(g.holding?' · 集約中':'')))
+  }
+  guardList.append(el('small','前回分が未読の間は追加通知をまとめます。既読後または最長3分後に、残っている新着だけを通知します。'))
+  const hits=seats.filter(s=>s.inboxScan?.alert).sort((a,b)=>b.inboxScan.alert.last-a.inboxScan.alert.last)
+  const box=byId('loops')
+  const key=JSON.stringify([hits.map(s=>[s.team,s.name,s.inboxScan.alert.start]),repeats])
+  if(key!==loopKey) box.open=hits.length+repeats.length>0
+  loopKey=key
+  box.classList.toggle('active',hits.length+repeats.length>0)
+  const read=seats.filter(s=>s.inboxScan).length
+  const partial=seats.filter(s=>s.inboxScan?.partial).length
+  byId('loopTitle').textContent='空振りループ　'+(!service||!read?'判定不可':hits.length+' 件'+(hits.length?' 検出':''))
+    +(read<seats.length?' · 未取得 '+(seats.length-read)+' 件':'')
+    +' · 同文反復 '+(flowData?repeats.length+' 件':'未確認')
+  const uncertain=partial||read<seats.length||flowError||!flowData||flowData.groups.some(g=>!g.messages)
+  byId('issues').textContent=!read&&!flowData?'—':(hits.length+repeats.length)+(uncertain?'*':'')
+  byId('coverage').textContent='Codex / Claude Code　記録取得 '+read+' / '+seats.length+' 件'+(partial?'（一部判定できない記録あり '+partial+' 件）':'')
+  byId('loopList').replaceChildren(...hits.map(seat=>{
+    const {start,last,count,latest}=seat.inboxScan.alert
+    const item=el('div','','item')
+    const row=el('div','','row')
+    row.append(el('span',seat.name,'name'),el('b',count+' 回連続'))
+    if(seat.chat) row.append(chatLink(seat))
+    item.append(row,el('small',seat.team+' · '+(latest?'直近の確認で検出':'過去の検出')))
+    item.append(el('small',day.format(start)+' '+clock.format(start)+' 〜 '+(day.format(start)===day.format(last)?'':day.format(last)+' ')+clock.format(last)))
+    return item
+  }))
+}
+function showChats(service){
+  const seats=(service?.seats||[]).filter(s=>s.chat).sort((a,b)=>a.team.localeCompare(b.team)||a.name.localeCompare(b.name))
+  byId('chatCount').textContent='会話を開く　'+(service?seats.length+' 件':'取得不可')
+  byId('chatList').replaceChildren(...seats.map(seat=>{
+    const row=el('div','','row item')
+    const info=el('div','')
+    info.append(el('div',seat.name,'name'),el('small',seat.team))
+    row.append(info,chatLink(seat))
+    return row
+  }))
+}
+function historyList(){
+  const chosen=byId('filter').value
+  const active=snapshot.daemon?.seats.filter(s=>s.chat&&s.team===snapshot.team&&s.name===chosen)||[]
+  byId('agentChat').replaceChildren(...(active.length?[el('b',chosen),...active.map(chatLink)]:[]))
+  const events=filteredEvents()
+  const prior=mapKey
+  drawMap(chosen)
+  byId('resetMap').hidden=!chosen
+  play.disabled=!events?.length
+  byId('sample').textContent=events?'直近 '+events.length+' 件':'取得不可'
+  if(prior!==mapKey){
+    stopReplay()
+    highlight(events?.[0],'最新')
+  }
+  byId('summary').textContent=events?'直近の送信から '+events.length+' 件':'履歴を取得できません'
+  const list=byId('history')
+  list.replaceChildren()
+  for(const event of events||[]){
+    const row=el('div','','flow item')
+    row.append(el('time',timestamp(event.at)),el('span',event.from,'name'),el('span','→','good'),el('span',event.to,'name'))
+    list.append(row)
+  }
+}
+const sky=byId('sky')
+const summaries=new Map()
+let wide=true
+let loadingSky=false
+let switching=false
+async function requestTeam(team){
+  const result=await fetch('/snapshot?team='+encodeURIComponent(team),{
+    headers:{'X-Monitor':'1'},signal:AbortSignal.timeout(35000)
+  })
+  if(!result.ok) throw Error()
+  return result.json()
+}
+function drawSky(){
+  const teams=snapshot.teams
+  const single=teams.length===1
+  const height=single?288:Math.ceil(teams.length/2)*184+16
+  byId('teamCount').textContent=teams.length+' チーム'
+  sky.setAttribute('viewBox','0 0 360 '+height)
+  sky.replaceChildren()
+  for(let i=0;i<height*.6;i++){
+    svg(sky,'circle',{cx:(i*137.5)%360,cy:(i*i*3.71)%height,r:i%9?.55:1.1,fill:'#bfdeff',opacity:i%3?.32:.68})
+  }
+  teams.forEach((team,index)=>{
+    const data=summaries.get(team)
+    const members=data?.members
+    const recent=data?.messages?.filter(m=>data.at-date(m.at)>=0&&data.at-date(m.at)<3600000)
+    const x=single?180:90+180*(index%2)
+    const y=single?116:79+184*Math.floor(index/2)
+    const group=svg(sky,'g',{role:'button',tabindex:0,'aria-label':team,transform:'translate('+x+' '+y+')'})
+    svg(group,'rect',{x:-86,y:-68,width:172,height:176,fill:'transparent'})
+    const radius=single?70:44
+    const hue=['#66ead4','#9ab8ff','#ffc28c','#d9a7ff'][index%4]
+    for(const factor of [.67,1,1.31]){
+      svg(group,'circle',{r:radius*factor,stroke:hue,'stroke-opacity':factor===1?.45:.18,fill:'none','stroke-dasharray':factor===1?'none':'2 4'})
+    }
+    const size=radius*(.19+Math.sqrt(recent?.length||0)*.033)
+    const pendingFlags=new Set(flowData?.groups.find(g=>g.team===team)?.flags.map(f=>JSON.stringify([f.kind,f.to,f.kind==='unread'?'':f.from,f.kind==='repeat'?f.at:'']))).size
+    const waiting=openCalls().filter(call=>call.team===team).length
+    if(pendingFlags){
+      svg(group,'circle',{cx:-radius,cy:-radius,r:12,fill:'#ffd193'})
+      const mark=svg(group,'text',{x:-radius,y:5-radius,'font-size':13,'font-weight':700})
+      mark.style.fill='#241909'
+      mark.textContent=pendingFlags
+    }
+    if(waiting){
+      svg(group,'circle',{r:radius+4,class:'wave'})
+      svg(group,'circle',{cx:radius,cy:-radius,r:12,fill:'#ff993e'})
+      const badge=svg(group,'text',{x:radius,y:5-radius,'font-size':13,'font-weight':700})
+      badge.style.fill='#20120a'
+      badge.textContent=waiting
+    }
+    for(const scale of [2,1.45,1]){
+      svg(group,'circle',{r:size*scale,fill:hue,opacity:scale===1?.84:.09,class:scale===1?'planet':''})
+    }
+    svg(group,'ellipse',{rx:size*1.65,ry:size*.39,fill:'none',stroke:'#edfaff',opacity:.75,transform:'rotate(-22)'})
+    members?.forEach((person,i)=>{
+      const angle=i*2*Math.PI/members.length-.65
+      const color=agentColor(person.types.join())
+      const point=svg(group,'g',{transform:'translate('+radius*Math.cos(angle)+' '+radius*Math.sin(angle)+')'})
+      svg(point,'circle',{r:8,fill:color,opacity:.13})
+      svg(point,'circle',{r:Math.min(4,2.6*radius/members.length),fill:color})
+      svg(point,'title',{}).textContent=person.name
+    })
+    const label=svg(group,'text',{y:radius+32,'font-size':15,'font-weight':700})
+    label.textContent=team
+    if(label.getComputedTextLength()>164){
+      label.setAttribute('textLength',164)
+      label.setAttribute('lengthAdjust','spacingAndGlyphs')
+    }
+    const info=svg(group,'text',{y:radius+52,class:'stats'})
+    info.textContent=data?(members?.length??'—')+' 人  ·  '+(recent?.length??'—')+' 件':data===null?'取得失敗':'取得中…'
+    group.onclick=()=>enterTeam(team,x/360,y/height)
+    group.onkeydown=e=>{
+      if(e.key==='Enter'||e.key===' '){e.preventDefault();group.onclick()}
+    }
+  })
+}
+async function loadSky(){
+  if(loadingSky) return
+  loadingSky=true
+  try{
+    const result=await fetch('/flow',{headers:{'X-Monitor':'1'},signal:AbortSignal.timeout(60000)})
+    if(!result.ok) throw Error()
+    flowData=await result.json()
+    flowError=false
+    for(const group of flowData.groups){
+      if(!(summaries.get(group.team)?.at>group.at)) summaries.set(group.team,group)
+    }
+    showLoops(snapshot.daemon)
+    if(wide) drawSky()
+  }catch{
+    flowError=true
+    showLoops(snapshot.daemon)
+  }finally{loadingSky=false}
+}
+function setView(overview){
+  wide=overview
+  byId('team').value=wide?'':snapshot.team
+  byId('wideTab').setAttribute('aria-pressed',String(wide))
+  byId('detailTab').setAttribute('aria-pressed',String(!wide))
+  byId('space').hidden=!wide
+  byId('detail').hidden=wide
+}
+function zoom(element,scale,x,y){
+  if(reduceMotion.matches) return
+  element.style.transformOrigin=x*100+'% '+y*100+'%'
+  element.animate([{transform:'scale('+scale+')',opacity:.1},{transform:'scale(1)',opacity:1}],{duration:440,easing:'cubic-bezier(.2,.8,.25,1)'})
+}
+byId('wideTab').onclick=()=>{
+  if(wide||switching) return
+  stopReplay()
+  setView(true)
+  drawSky()
+  zoom(sky,1.6,.5,.5)
+  loadSky()
+}
+async function enterTeam(team,x=.5,y=.5){
+  if(switching) return
+  switching=true
+  try{
+    let data=summaries.get(team)
+    if(!data||Date.now()-data.at>15000) data=await requestTeam(team)
+    if(data.team!==team) throw Error()
+    setView(false)
+    mapKey=undefined
+    render({...data,daemon:data.daemon??snapshot.daemon,teams:snapshot.teams})
+    zoom(chart,.25,x,y)
+  }catch{
+    byId('team').value=snapshot.team
+    byId('notice').textContent='チームを取得できません。もう一度タップしてください。'
+  }finally{switching=false}
+}
+byId('detailTab').onclick=()=>{if(wide) enterTeam(snapshot.team)}
+let scanVersion=0
+byId('inspect').onclick=async()=>{
+  const version=++scanVersion
+  const button=byId('inspect')
+  const checked=byId('checked')
+  const list=byId('unread')
+  button.disabled=true
+  checked.textContent='既読を付けずに照会中…'
+  list.replaceChildren()
+  try{
+    const result=await fetch('/snapshot?unread&team='+encodeURIComponent(snapshot.team),
+      {headers:{'X-Monitor':'1'},signal:AbortSignal.timeout(35000)})
+    if(!result.ok) throw Error()
+    const data=await result.json()
+    if(version!==scanVersion||snapshot.team!==data.team) return
+    const total=data.recipients.reduce((sum,item)=>sum+item.count,0)
+    checked.textContent=timestamp(data.at)+' 時点　'+data.recipients.length+'名・未読 '+total+' 件'
+    for(const item of data.recipients){
+      const row=el('div','','row item')
+      const name=el('button',item.name,'name')
+      name.onclick=()=>{
+        selectAgent(item.name)
+        byId('atlas').scrollIntoView({block:'start'})
+      }
+      row.append(name)
+      if(item.oldest) row.append(el('small','最古 '+timestamp(item.oldest)))
+      row.append(el('b',item.count+' 件',item.count?'push warn':'push muted'))
+      list.append(row)
+    }
+  }catch{
+    if(version===scanVersion) checked.textContent='未読を取得できません。再度お試しください。'
+  }finally{
+    if(version===scanVersion) button.disabled=false
+  }
+}
+function render(data){
+  if(snapshot?.team!==data.team){
+    byId('filter').value=''
+    scanVersion++
+    byId('inspect').disabled=false
+    byId('checked').textContent='チームのエージェント別に件数と最古の送信時刻を確認できます。'
+    byId('unread').replaceChildren()
+  }
+  snapshot=data
+  summaries.set(data.team,data)
+  byId('detailTab').textContent=data.team+' の地図'
+  byId('content').hidden=false
+  options('team',['',...data.teams],wide?'':data.team)
+  byId('team').options[0].text='全社'
+  byId('scope').textContent=data.teams.length+' チーム · 全社集計'
+  const service=data.daemon
+  showLoops(service)
+  showChats(service)
+  const live=service?.text.startsWith('agmsgd is running')
+  byId('state').textContent=live?'●  agmsgd 稼働中':'●  agmsgd 状態要確認'
+  byId('state').className=live?'good':'warn'
+  byId('version').textContent=live?service.text.split('(')[1]?.replace(')','')||'':''
+  const alerts=service?[...service.warnings]:['配信状態を取得できません']
+  if(service&&!live) alerts.push(service.text)
+  if(!data.members) alerts.push('メンバー一覧を取得できません')
+  byId('notice').textContent=alerts.join(' ／ ')
+  byId('stamp').textContent=clock.format(data.at)+' 更新'
+  if(wide){
+    drawSky()
+    return
+  }
+  const seats=service?.seats.filter(s=>s.team===data.team)||[]
+  const members=byId('members')
+  members.replaceChildren()
+  const entries=[...seats]
+  for(const member of data.members||[]){
+    if(!seats.some(s=>s.name===member.name)) entries.push({name:member.name,label:member.types.join(' / ')})
+  }
+  byId('count').textContent=service?seats.filter(s=>s.state==='addressable').length+' 件が宛先解決済み':'取得不可'
+  for(const seat of entries){
+    const row=el('div','','row item')
+    const info=el('div','')
+    info.append(el('div',seat.name,'name'),el('small',seat.label))
+    const labels={addressable:'宛先解決済み',pending:'保留',unavailable:'利用不可',notified:'通知済み'}
+    const label=seat.label==='agmsg-app'?'人間用の宛先':labels[seat.state]||seat.state||(service?'配信先情報なし':'取得不可')
+    const tone=!seat.state?'muted':['addressable','notified'].includes(seat.state)?'good':'warn'
+    row.append(info,el('span','● '+label,'push '+tone))
+    if(seat.chat) row.append(chatLink(seat))
+    if(seat.reason) row.append(el('small',seat.reason==='inbox_coalesced'?'前回の通知が未読のため追加通知を集約中':seat.reason))
+    members.append(row)
+  }
+  const queue=service?.pending?.filter(s=>s.team===data.team)
+  byId('pending').textContent=queue?queue.length+' 件':'取得不可'
+  for(const item of queue||[]) byId('pending').append(el('div',item.name+'　'+timestamp(item.at),'warn item'))
+  const expired=service?.expired?.filter(item=>item.team===data.team)
+  byId('expiredCount').textContent='通知の期限切れ履歴　'+(expired?expired.length+' 件':'取得不可')
+  byId('expired').replaceChildren(...(expired||[]).map(item=>el('div',item.name+'　'+timestamp(item.at),'item')))
+  const bins=Array(60).fill(0)
+  const names=new Set(entries.map(s=>s.name))
+  for(const event of data.messages||[]){
+    names.add(event.from)
+    names.add(event.to)
+    const age=Math.floor((data.at-date(event.at))/60000)
+    if(age>=0&&age<60) bins[59-age]++
+  }
+  const total=bins.reduce((a,b)=>a+b,0)
+  byId('total').textContent=data.messages?total+' 件':'取得不可'
+  const max=Math.max(...bins,1)
+  byId('bars').replaceChildren(...bins.map((n,i)=>{
+    const bar=el('div','','bar')
+    bar.style.height=n?Math.max(4,100*n/max)+'%':'2px'
+    bar.style.opacity=n?1:0.22
+    bar.title=(60-i)+'〜'+(59-i)+'分前　'+n+'件'
+    return bar
+  }))
+  options('filter',['',...names],byId('filter').value)
+  historyList()
+}
+let calls=[]
+let reading=false
+let saving=false
+let revision=0
+function openCalls(){return calls.filter(item=>!item.done)}
+function callRow(item){
+  const article=el('article','','item')
+  const kind=item.body.match(/^【(異常|承認|判断|質問|相談|完了)】/)?.[1]||'連絡'
+  const minutes=Math.max(0,Math.floor((Date.now()-date(item.at))/60000))
+  const age=minutes<1?'たった今':minutes<60?minutes+'分前':Math.floor(minutes/60)+'時間前'
+  article.append(el('b',kind+'　'+item.from,kind==='異常'?'urgent':''),
+    el('small',item.team+'　'+timestamp(item.at)+'　'+age),
+    el('div',item.body.replace(/^【(異常|承認|判断|質問|相談|完了)】/,'').trim()||kind,'message'))
+  const action=el('button',item.done?'未対応に戻す':'対応済みにする')
+  action.onclick=async()=>{
+    if(saving) return
+    saving=true
+    action.disabled=true
+    revision++
+    try{
+      const response=await fetch('/calls/'+item.key+'/'+(item.done?'undo':'done'),
+        {method:'POST',headers:{'X-Monitor':'1'},signal:AbortSignal.timeout(10000)})
+      if(!response.ok) throw Error()
+      item.done=!item.done
+      showCalls()
+    }catch{
+      byId('callStatus').textContent='保存結果を確認できません。次の更新で状態を確認してください。'
+      action.disabled=false
+    }finally{saving=false}
+  }
+  const controls=el('div','','row')
+  controls.append(action)
+  const current=chatFor(item.team,item.from)
+  if(current&&!item.done){
+    controls.append(el('small','現在の担当者'),chatLink(current))
+  }
+  article.append(controls)
+  return article
+}
+let priorCalls=''
+function showCalls(){
+  const pending=openCalls()
+  const done=calls.filter(item=>item.done)
+  const reports=pending.filter(item=>item.body.startsWith('【完了】')).length
+  const urgent=pending.filter(item=>item.body.startsWith('【異常】')).length
+  const count=pending.filter(c=>/^【(判断|承認|質問|相談)】/.test(c.body)).length
+  const key=JSON.stringify(pending.filter(c=>!c.body.startsWith('【完了】')).map(c=>c.key))
+  if(key!==priorCalls && (urgent||count)) byId('calls').open=true
+  priorCalls=key
+  byId('decisions').textContent=count+(callPartial?'*':'')
+  byId('calls').classList.toggle('active',pending.length>0)
+  byId('badge').textContent='__RECIPIENT__ 宛て '+pending.length+' 件'+(urgent?'　異常 '+urgent+' 件':'')+(reports?'　完了報告 '+reports+' 件':'')+(callPartial?' · 一部未確認':'')
+  document.title=(pending.length?'('+pending.length+') ':'')+'agmsg · 配信モニター'
+  byId('waiting').replaceChildren(...pending.map(callRow))
+  byId('archiveCount').textContent='対応済み '+done.length+'件'
+  byId('archive').replaceChildren(...done.map(callRow))
+  if(!snapshot) return
+  if(wide) drawSky()
+  else historyList()
+}
+async function readCalls(){
+  if(reading||saving||document.hidden) return
+  reading=true
+  const start=revision
+  try{
+    const result=await fetch('/calls',{headers:{'X-Monitor':'1'},signal:AbortSignal.timeout(45000)})
+    if(!result.ok) throw Error()
+    const data=await result.json()
+    if(start!==revision) return
+    const warnings=[]
+    if(data.failed.length) warnings.push('取得失敗（前回分を保持） '+data.failed.join(', '))
+    if(data.missing.length) warnings.push('__RECIPIENT__ 未登録 '+data.missing.join(', '))
+    byId('callStatus').textContent=warnings.join(' ／ ')||'全チーム確認　'+clock.format(new Date())
+    callPartial=warnings.length>0
+    const retained=calls.filter(item=>data.failed.includes(item.team))
+    calls=data.items.concat(retained).sort((a,b)=>Number(b.body.startsWith('【異常】'))-Number(a.body.startsWith('【異常】'))||date(b.at)-date(a.at))
+    showCalls()
+    showFlow()
+  }catch{
+    callPartial=true
+    byId('decisions').textContent='—'
+    byId('badge').textContent='⚠ __RECIPIENT__ 宛ての確認に失敗'
+    byId('callStatus').textContent='取得済みの情報を表示しています。'
+  }finally{reading=false}
+}
+async function refresh(){
+  if(byId('refresh').disabled||switching) return
+  byId('refresh').disabled=byId('team').disabled=true
+  byId('refresh').textContent='取得中…'
+  try{
+    const before=snapshot
+    const data=await requestTeam(byId('team').value||snapshot?.team||'')
+    if(before===snapshot&&!switching) render(data)
+    readCalls()
+    if(snapshot) loadSky()
+  }catch{
+    if(snapshot) byId('team').value=snapshot.team
+    byId('state').textContent='更新できません'
+    byId('state').className='warn'
+    byId('version').textContent=''
+    byId('notice').textContent=(snapshot?'前回取得した情報を表示中。':'')+' ローカルサーバーと agmsg195 を確認してください。'
+    if(!snapshot) for(const b of document.querySelectorAll('#metrics b')) b.textContent='—'
+  }finally{
+    byId('refresh').disabled=byId('team').disabled=false
+    byId('refresh').textContent='更新'
+  }
+}
+byId('team').onchange=()=>byId('team').value?enterTeam(byId('team').value):byId('wideTab').click()
+byId('refresh').onclick=refresh
+byId('filter').onchange=historyList
+setInterval(()=>{if(!document.hidden) refresh()},15000)
+document.addEventListener('visibilitychange',()=>{if(!document.hidden) refresh()})
+refresh()
+</script>
+</html>

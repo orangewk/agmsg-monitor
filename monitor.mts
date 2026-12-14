@@ -1,0 +1,341 @@
+import { isIPv4 } from 'node:net'
+import { createServer, type RequestListener } from 'node:http'
+import { execFile } from 'node:child_process'
+import { readFileSync, existsSync, writeFileSync, renameSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { readdir, readFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { codexFile, inspectInbox } from './empty-inbox.mts'
+import { findFlags } from './flow.mts'
+
+const host = '127.0.0.1'
+const configFile = new URL('./monitor.local.json', import.meta.url)
+const settings = existsSync(configFile) ? JSON.parse(readFileSync(configFile,'utf8')) : {}
+const {tailHost, phone, recipient='operator'} = settings
+if (typeof recipient !== 'string' || !/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(recipient)) throw Error('Invalid recipient')
+const isTail = (ip:unknown) => typeof ip==='string' && isIPv4(ip) && /^100\.(6[4-9]|[78]\d|9\d|1[01]\d|12[0-7])\./.test(ip)
+if (tailHost!==undefined || phone!==undefined) {
+  if (!isTail(tailHost) || !isTail(phone) || tailHost===phone) throw Error('Set distinct Tailscale IPv4 addresses for tailHost and phone')
+}
+const port = 19580
+const page = readFileSync(new URL('./index.html', import.meta.url),'utf8').replaceAll('__RECIPIENT__', recipient)
+const scripts = '~/.agents/skills/agmsg195/scripts/'
+const bash = 'C:/Program Files/Git/bin/bash.exe'
+
+function run(command: string, args?: string[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const invocation = args ? [command, 'agmsg-monitor', ...args] : [scripts + command]
+    execFile(bash, ['-lc', ...invocation], {
+      windowsHide: true, timeout: 15000, maxBuffer: 16777216, encoding: 'utf8'
+    }, (error, stdout) => {
+      // daemon status also emits valid JSON when the daemon is down.
+      if (error && !(command.startsWith('agmsg daemon') && error.code === 1 && stdout.trim())) {
+        reject(new Error('agmsg query failed'))
+      } else resolve(stdout.trim())
+    })
+  })
+}
+
+async function rows(args: string) {
+  const raw = await run('api.sh get teams' + args)
+  return raw ? raw.split(/\r?\n/).map(line => JSON.parse(line)) : []
+}
+
+function destination(key: string) {
+  const [team, name] = JSON.parse(key)
+  return { team, name }
+}
+
+// Join only on the live delivery socket. A reused member name or cwd is not a conversation ID.
+async function claudeLinks() {
+  const dir = join(homedir(), '.claude', 'sessions')
+  const links = new Map<string, {chat?:string,file?:string} | null>()
+  const files = await readdir(dir).catch(() => [])
+  await Promise.all(files.filter(file => /^\d+\.json$/.test(file)).map(async file => {
+    try {
+      const {pid, messagingSocketPath: socket, bridgeSessionId: id, sessionId, cwd} = JSON.parse(await readFile(join(dir,file),'utf8'))
+      if (!Number.isSafeInteger(pid) || pid <= 0 || !socket || typeof socket !== 'string') return
+      process.kill(pid, 0)
+      const valid = typeof id === 'string' && /^session_[a-zA-Z0-9_-]+$/.test(id)
+      const transcript=typeof cwd==='string' && /^[a-f0-9-]{36}$/i.test(sessionId)
+        ? join(homedir(),'.claude','projects',cwd.replace(/[^a-zA-Z0-9]/g,'-'),sessionId+'.jsonl') : undefined
+      links.set(socket, links.has(socket) ? null : {chat:valid?'https://claude.ai/code/'+id:undefined,file:transcript})
+    } catch { /* A session can close during the scan. */ }
+  }))
+  return links
+}
+
+async function status() {
+  const data = JSON.parse(await run('agmsg daemon status --json'))
+  const bridges = await claudeLinks()
+  const seats = []
+  const warnings = []
+  for (const [key, label] of Object.entries({
+    codex_seats: 'Codex', claude_code_seats: 'Claude Code',
+    terminal_poke_seats: 'Terminal', grok_queue_seats: 'Grok'
+  })) {
+    const channel = data[key]
+    if (channel?.state !== 'ok') warnings.push(label + ' の配信先を確認できません')
+    for (const seat of channel?.seats ?? []) {
+      let chat: string | undefined
+      let file: string | undefined
+      const dest=destination(seat.seat)
+      if (data.text?.startsWith('agmsgd is running') &&
+          channel.state === 'ok' && seat.state === 'addressable') {
+        if (key === 'codex_seats' && typeof seat.thread === 'string' &&
+            /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(seat.thread)) {
+          chat = 'codex://threads/' + seat.thread
+          file = codexFile(seat.thread)
+        }
+        if (key === 'claude_code_seats') {
+          const bridge=bridges.get(seat.messaging_socket)
+          chat=bridge?.chat
+          file=bridge?.file
+        }
+      }
+      const inboxScan = key==='codex_seats'||key==='claude_code_seats'
+        ? await inspectInbox(file,dest.team,dest.name) : undefined
+      const guard=seat.inboxGuard
+      const inboxGuard=Number.isSafeInteger(guard?.count)
+        ? {count:guard.count, last:guard.last, holding:guard.holding===true} : undefined
+      seats.push({ ...dest, label, state: seat.state, reason: seat.reason, chat, inboxScan, inboxGuard })
+    }
+  }
+  if (data.install_verify_warning) warnings.push('インストール状態に警告があります')
+  if (data.poll_timeout) warnings.push('状態取得のタイムアウトを検出')
+  return {
+    text: data.text, seats, warnings,
+    expired: data.codex_expired?.map((item: {seat: string, created_at: string}) =>
+      ({ ...destination(item.seat), at: item.created_at })) ?? null,
+    pending: data.codex_pending?.map((item: {seat: string, created_at: string}) =>
+      ({ ...destination(item.seat), at: item.created_at })) ?? null
+  }
+}
+
+// Same read-only operation as history.sh. Agent names are positional parameters.
+async function unreadRecords(team: string,roster:{types:string[],name:string}[]) {
+  const names = roster.filter(member => !member.types.includes('agmsg-app')).map(member => member.name)
+  if (!names.length) return []
+  const result = await run(`set -eo pipefail
+source ~/.agents/skills/agmsg195/scripts/lib/storage.sh
+agmsg_storage_load
+team="$1"
+shift
+storage_store_exists "$team" || exit 1
+for member in "$@"; do
+  storage_list_unread "$team" "$member"
+  printf '\\n'
+done`, [team,...names])
+  return result.split(/\r?\n/).filter(Boolean).map(line => {
+    const {from,to,at}=JSON.parse(line)
+    if (!from || !names.includes(to) || !Number.isFinite(Date.parse(at))) throw Error('unexpected unread record')
+    return {from,to,at}
+  })
+}
+async function unread(team:string) {
+  const roster=await rows(' ' + team + ' members')
+  const names=roster.filter(member=>!member.types.includes('agmsg-app')).map(member=>member.name)
+  const records=await unreadRecords(team,roster)
+  const groups = new Map<string, {name:string, count:number, oldest:string | null}>()
+  for (const name of names) groups.set(name,{name,count:0,oldest:null})
+  for (const item of records) {
+    const group = groups.get(item.to)
+    if (!group || !item.at) throw Error('unexpected unread record')
+    group.count++
+    if (!group.oldest || Date.parse(item.at) < Date.parse(group.oldest)) group.oldest = item.at
+  }
+  return [...groups.values()].sort((a,b) => b.count - a.count)
+}
+const inspections = new Map<string, ReturnType<typeof unread>>()
+async function activity(team:string){
+  const [roster,events]=await Promise.allSettled([
+    rows(' ' + team + ' members'), rows(' ' + team + ' messages --limit 100')
+  ])
+  return {
+    at:Date.now(),team,
+    members: roster.status === 'fulfilled' ? roster.value.map(({name, types}) => ({name, types})) : null,
+    messages: events.status === 'fulfilled' ? events.value : null
+  }
+}
+const feeds=new Map<string,{at:number,result:ReturnType<typeof activity>}>()
+function feed(team:string){
+  const cached=feeds.get(team)
+  if(cached&&Date.now()-cached.at<12000) return cached.result
+  const result=activity(team)
+  feeds.set(team,{at:Date.now(),result})
+  return result
+}
+function publicFeed(data:Awaited<ReturnType<typeof activity>>){
+  return {...data,messages:data.messages?.map(({from,to,at})=>({from,to,at})).reverse()??null}
+}
+async function collect(team:string){
+  const [data,daemon]=await Promise.all([feed(team),status().catch(()=>null)])
+  return {...publicFeed(data),daemon}
+}
+async function allTeams(names:string[]){
+  const result=[]
+  for(let i=0;i<names.length;i+=2){
+    result.push(...await Promise.all(names.slice(i,i+2).map(async team=>{
+    const data=await feed(team)
+    const records=data.members?await unreadRecords(team,data.members).catch(()=>null):null
+    return {...publicFeed(data),unread:records?.length??null,flags:findFlags(data.messages,records,Date.now(),recipient)}
+    })))
+  }
+  return {at:Date.now(),groups:result}
+}
+let overview: {at:number,result:ReturnType<typeof allTeams>,key:string}|undefined
+
+let current: {team: string, time: number, result: ReturnType<typeof collect>} | undefined
+let teams: string[] = []
+let nextList = 0
+type Call = { key: string, team: string, from: string, at: string, body: string }
+const answeredFile = new URL('./answered.json', import.meta.url)
+const answered = new Set<string>(existsSync(answeredFile) ? JSON.parse(readFileSync(answeredFile,'utf8')) : [])
+const history = new Map<string, Map<string, Call>>()
+
+async function readCalls(team: string) {
+  const roster = await rows(' ' + team + ' members')
+  if (!roster.some(member => member.name === recipient && member.types.includes('agmsg-app'))) return null
+  const known = history.get(team) ?? new Map<string, Call>()
+  const fresh = new Map<string, Call>()
+  let cursor = ''
+  while (true) {
+    const page = await rows(' ' + team + ' messages --agent ' + recipient + ' --limit 100' + cursor)
+    let caughtUp = false
+    for (const message of page) {
+      if (message.to !== recipient) continue
+      const key = createHash('sha256').update(JSON.stringify([team,message.id,message.at,message.from])).digest('hex')
+      if (known.has(key)) caughtUp = true
+      fresh.set(key,{key, team, from: message.from, at: message.at, body: message.body})
+    }
+    if (page.length < 100 || caughtUp) break
+    const id = page[0].id
+    if (!/^[a-zA-Z0-9_-]+$/.test(id) || cursor === ' --before-id ' + id) throw Error('pagination')
+    cursor = ' --before-id ' + id
+  }
+  for (const [key,item] of fresh) known.set(key,item)
+  history.set(team,known)
+  return [...known.values()]
+}
+
+async function scanCalls() {
+  const items: Call[] = []
+  const missing: string[] = []
+  const failed: string[] = []
+  for (const team of teams) {
+    try {
+      const records = await readCalls(team)
+      if (records) items.push(...records)
+      else missing.push(team)
+    } catch {
+      failed.push(team)
+    }
+  }
+  return {items, missing, failed}
+}
+let scanning: ReturnType<typeof scanCalls> | undefined
+function markCall(key: string, done: boolean) {
+  if (![...history.values()].some(records => records.has(key))) return false
+  const next = new Set(answered)
+  if (done) next.add(key)
+  else next.delete(key)
+  const temporary = new URL('./answered.json.tmp', import.meta.url)
+  writeFileSync(temporary,JSON.stringify([...next]))
+  renameSync(temporary,answeredFile)
+  if (done) answered.add(key)
+  else answered.delete(key)
+  return true
+}
+const handle: RequestListener = async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store')
+  res.setHeader('Referrer-Policy', 'no-referrer')
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'")
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
+  const local = req.socket.localAddress
+  const remote = req.socket.remoteAddress
+  const allowed = (local === host && remote === host) ||
+    (local === tailHost && (remote === phone || remote === tailHost))
+  if (!allowed || req.headers.host !== local + ':' + port ||
+      (req.url !== '/' && !['same-origin', 'none', undefined].includes(req.headers['sec-fetch-site']))) {
+    res.writeHead(403).end()
+    return
+  }
+  if (req.url === '/' && req.method === 'GET') {
+    res.writeHead(200, {'Content-Type': 'text/html; charset=utf-8'}).end(page)
+    return
+  }
+  if (req.headers['x-monitor'] !== '1') {
+    res.writeHead(404).end()
+    return
+  }
+  const lastVisit = Date.now()
+  try {
+    const action = req.url?.match(/^\/calls\/([a-f0-9]{64})\/(done|undo)$/)
+    if (action && req.method === 'POST' && req.headers.origin === 'http://' + req.headers.host) {
+      res.writeHead(markCall(action[1],action[2] === 'done') ? 204 : 404).end()
+      return
+    }
+    if (req.method !== 'GET' || !(req.url === '/calls' || req.url === '/flow' || req.url?.startsWith('/snapshot?'))) {
+      res.writeHead(404).end()
+      return
+    }
+    if (lastVisit >= nextList) {
+      teams = (await rows('')).map(row => row.name).filter(name => /^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(name))
+      nextList = lastVisit + 60000
+    }
+    if (req.url === '/flow') {
+      const key=JSON.stringify(teams)
+      if(!overview||overview.key!==key||lastVisit-overview.at>=30000){
+        const result=allTeams(teams)
+        overview={key,at:Infinity,result}
+        result.then(()=>{if(overview?.result===result) overview.at=Date.now()},
+          ()=>{if(overview?.result===result) overview=undefined})
+      }
+      const result=await overview.result
+      res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(result))
+      return
+    }
+    if (req.url === '/calls') {
+      scanning ??= scanCalls().finally(() => { scanning = undefined })
+      const result = await scanning
+      const items = result.items.map(item => ({...item, done: answered.has(item.key)}))
+      res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({...result,items}))
+      return
+    }
+    const params = new URL(req.url, 'http://localhost').searchParams
+    const requested = params.get('team')
+    const team = requested && teams.includes(requested) ? requested : teams[0]
+    if (!team) throw new Error('no team')
+    if (params.has('unread')) {
+      if (requested !== team) throw Error('unknown team')
+      const scan = inspections.get(team) ?? unread(team).finally(() => inspections.delete(team))
+      inspections.set(team,scan)
+      const recipients = await scan
+      res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify({team,recipients,at:Date.now()}))
+      return
+    }
+    if (!current || team !== current.team || lastVisit - current.time > 9000) {
+      current = {team, time: lastVisit, result: collect(team)}
+    }
+    const snapshot = await current.result
+    res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({...snapshot, teams}))
+  } catch {
+    res.writeHead(503).end()
+  }
+}
+const server = createServer(handle)
+server.on('error', () => {
+  console.error('Port 19580 unavailable. Check http://127.0.0.1:19580/')
+  process.exit(1)
+})
+server.listen(port, host, () => {
+  console.log('http://127.0.0.1:19580/  •  Ctrl+C to stop')
+  if (!tailHost) return
+  const mobile = createServer(handle)
+  mobile.on('error', (error) => {
+    console.error(error.message)
+    setTimeout(() => mobile.listen(port, tailHost), 30000)
+  })
+  mobile.listen(port, tailHost)
+})
