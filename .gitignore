@@ -5,7 +5,7 @@
 !index.html
 !agmsg-monitor.cmd
 !monitor.mts
-!flow.mts
+!agmsg-monitor/flow.mts
 !flow.test.mts
 !empty-inbox.mts
 !empty-inbox.test.mts

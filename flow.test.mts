@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {findFlags} from './flow.mts'
+import {findFlags} from './agmsg-monitor/flow.mts'
 const now=Date.now()
 const msg=(minutes:number,body='【依頼】確認',from='a',to='b')=>({from,to,at:new Date(now-minutes*60000).toISOString(),body})
 test('unread threshold and no double counting',()=>{
