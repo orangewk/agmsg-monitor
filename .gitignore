@@ -10,3 +10,7 @@
 !empty-inbox.mts
 !empty-inbox.test.mts
 !agmsg-v1.9.5-inbox-guard.patch
+!agmsg-monitor/
+!agmsg-monitor/SKILL.md
+!agmsg-monitor/check.mts
+!check.test.mts

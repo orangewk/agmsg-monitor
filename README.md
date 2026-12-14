@@ -44,8 +44,20 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:19580/flow' -Headers @{'X-Monitor'='1'}
 
 この応答にはチーム名、メンバー、送受信者と時刻、未読数、詰まりや反復の候補が含まれます。メッセージ本文と会話リンクは含みません。
 
+## PC 内の AI から確認する
+
+同じユーザーで使う Codex と Claude Code 向けに、同梱の `agmsg-monitor` フォルダーを `~/.agents/skills/agmsg-monitor` にコピーします。Claude Code からも使う場合は `~/.claude/skills/agmsg-monitor` からコピー先へディレクトリジャンクションを作ります。既存のスキルがある場合は内容を確認してください。
+
+モニターの起動中に PowerShell で次を実行すると、詰まりの候補と取得できなかったチームが JSON で返ります。末尾にチーム名を付けると、そのチームの結果だけを表示します。
+
+```powershell
+node "$HOME/.agents/skills/agmsg-monitor/check.mts"
+```
+
+このコマンドは PC 内の `/flow` を一度だけ読みます。メッセージの送信や既読の変更は行いません。表示項目を絞る機能で、チームごとのアクセス制限はありません。
+
 ## テストと上流のコード
 
-`node --test flow.test.mts empty-inbox.test.mts` で合成データによる判定テストを実行します。
+`node --test check.test.mts flow.test.mts empty-inbox.test.mts` で合成データによる判定テストを実行します。
 
 同梱の差分とそのテストは [agmsg v1.9.5](https://github.com/fujibee/agmsg/tree/v1.9.5) 向けです。上流のコードの著作権表示と許諾条件は [LICENSE.agmsg](LICENSE.agmsg) にあります。
