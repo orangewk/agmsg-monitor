@@ -134,6 +134,17 @@ summary:focus-visible,button:focus-visible{outline:2px solid #98eeda}
   #state{font-size:14px}
   #notice{font-size:12px}
 }
+#actions{padding:12px 14px;margin:0 0 12px;border-color:#397363;background:linear-gradient(130deg,#112c30,#151f2c)}
+#actions h2{margin:0;color:#9bf4de;font-size:17px}
+#actions .row{gap:8px;overflow-wrap:anywhere}
+#actions .item{margin-top:10px;border-color:#34505b;padding:10px 0 0}
+#actions small{display:block;margin-top:5px}
+#actions .message{white-space:pre-wrap;overflow-wrap:anywhere;max-height:10em;overflow:auto;margin:8px 0}
+#actions summary{cursor:pointer;padding:10px 0 0;color:#8debd5}
+#actions button{min-height:44px;font-size:13px}
+.refs:not(:empty){margin:6px 0}
+.refs a,.refs b{color:#a3d7ff;overflow-wrap:anywhere}
+.refs a{padding:8px 0}
 </style>
 <main>
 <header><strong><span>↗</span> agmsg</strong><small>配信モニター</small>
@@ -144,13 +155,21 @@ summary:focus-visible,button:focus-visible{outline:2px solid #98eeda}
 <div id="office">
 <div class="row"><h2>全社の状況</h2><small id="scope">全チームを確認中</small></div>
 <div id="metrics">
-<button data-panel="calls">判断待ち<b id="decisions">…</b></button>
+<button data-panel="actions">判断待ち<b id="decisions">…</b></button>
 <button data-panel="flow">詰まり候補<b id="stuck">…</b></button>
 <button data-panel="loops">異常候補<b id="issues">…</b></button>
 <button data-panel="auto">自動集約<b id="batches">…</b></button>
 </div>
 <small id="atAGlance"></small>
 </div>
+<section id="actions">
+<div class="row"><h2>あなたが動かせる仕事</h2><small class="push" id="actionCount">確認中</small></div>
+<div id="actionList"></div>
+<small id="actionStatus"></small>
+<details id="actionLog" hidden><summary>入力後の動き · 直近24時間</summary>
+<small>会話ごとに直近の1件を表示。入力の内容や作業の完了は判定しません。</small>
+<div id="actionHistory"></div></details>
+</section>
 <details id="calls">
 <summary id="badge" aria-live="polite">__RECIPIENT__ 宛てを確認中…</summary>
 <small id="callStatus"></small>
@@ -458,7 +477,7 @@ for(const button of document.querySelectorAll('#metrics button')){
   button.onclick=()=>{
     const panel=byId(button.dataset.panel)
     if(panel.closest('[hidden]')) return
-    panel.open=true
+    if(panel.tagName==='DETAILS') panel.open=true
     panel.scrollIntoView({block:'start'})
   }
 }
@@ -797,6 +816,7 @@ function render(data){
   const service=data.daemon
   showLoops(service)
   showChats(service)
+  showDecisions()
   const live=service?.text.startsWith('agmsgd is running')
   byId('state').textContent=live?'●  agmsgd 稼働中':'●  agmsgd 状態要確認'
   byId('state').className=live?'good':'warn'
@@ -862,14 +882,82 @@ let reading=false
 let saving=false
 let revision=0
 function openCalls(){return calls.filter(item=>!item.done)}
+const decisionTag=/^【(判断|承認|質問|相談)】/
+function duration(ms){
+  if(!Number.isFinite(ms)||ms<0) return '不明'
+  if(ms<60000) return Math.floor(ms/1000)+'秒'
+  const mins=Math.floor(ms/60000)
+  if(mins<60) return mins+'分'
+  return Math.floor(mins/60)+'時間'+mins%60+'分'
+}
+function pullLinks(refs){
+  const row=el('div','','row refs')
+  for(const ref of [...new Set(refs)].slice(0,3)){
+    const match=/^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/([1-9]\d*)$/.exec(ref)
+    if(match && ![match[1],match[2]].some(s=>s==='.'||s==='..')){
+      const a=el('a',match[1]+'/'+match[2]+' #'+match[3]+' ↗')
+      a.href=ref
+      a.target='_blank'
+      a.rel='noreferrer noopener'
+      row.append(a)
+    }else if(/^PR\s*#\d+$/i.test(ref)) row.append(el('b',ref))
+  }
+  return row
+}
+function showDecisions(){
+  const now=Date.now()
+  const seats=snapshot?.daemon?.seats.filter(s=>s.label==='Codex'||s.label==='Claude Code')||[]
+  const visible=seats.filter(s=>s.inboxScan?.decisions)
+  const partial=visible.some(s=>s.inboxScan.partial)||visible.length<seats.length||!seats.length
+  const requests=openCalls().filter(c=>decisionTag.test(c.body)).sort((a,b)=>date(a.at)-date(b.at))
+  const inferred=[],recent=[],seen=new Set()
+  for(const seat of visible){
+    if(seat.chat && seen.has(seat.chat)) continue
+    if(seat.chat) seen.add(seat.chat)
+    const {pending,last}=seat.inboxScan.decisions
+    if(pending) inferred.push({seat,...pending})
+    if(last) recent.push({seat,...last})
+  }
+  const identity=s=>s.team+' / '+s.name
+  const box=byId('actionList')
+  box.replaceChildren(...requests.map(callRow))
+  for(const item of inferred.sort((a,b)=>a.at-b.at)){
+    const card=el('article','','item')
+    const head=el('div','','row')
+    head.append(el('b','推定 · '+item.reason,'warn'),el('small',duration(now-item.at)+'前','push'))
+    const foot=el('div','','row')
+    foot.append(el('span',identity(item.seat)),item.seat.chat?chatLink(item.seat):el('small','会話リンクなし','push'))
+    card.append(head,pullLinks(item.refs),foot)
+    box.append(card)
+  }
+  const total=requests.length+inferred.length
+  const mark=partial||callPartial||!callsLoaded?'*':''
+  byId('decisions').textContent=(!callsLoaded&&!visible.length)?'—':total+mark
+  byId('actionCount').textContent='依頼 '+(callsLoaded?requests.length:'—')+' · 推定 '+(visible.length?inferred.length:'—')
+  byId('actionStatus').textContent='会話 '+visible.length+'/'+seats.length+' 件を確認'+(partial?'（一部未確認）':'')+
+    (!callsLoaded?' · 直接の依頼を確認中':callPartial?' · 直接の依頼に未確認あり':'')+
+    (total?(requests.length&&inferred.length?'。同じ案件が両方に出ることがあります。':'。'):'。'+(mark?'確認できた範囲で候補なし。':'候補なし。'))
+  const log=byId('actionLog')
+  log.hidden=!recent.length
+  byId('actionHistory').replaceChildren(...recent.sort((a,b)=>b.action-a.action).map(item=>{
+    const card=el('article','','item')
+    card.append(el('b',identity(item.seat)+' · '+item.reason),
+      el('small',timestamp(item.at)+' に確認 → '+duration(item.reply-item.at)+'後に入力 → '+duration(item.action-item.reply)+'後にツール呼び出し'),
+      pullLinks(item.refs))
+    return card
+  }))
+}
+let callsLoaded=false
 function callRow(item){
   const article=el('article','','item')
   const kind=item.body.match(/^【(異常|承認|判断|質問|相談|完了)】/)?.[1]||'連絡'
-  const minutes=Math.max(0,Math.floor((Date.now()-date(item.at))/60000))
-  const age=minutes<1?'たった今':minutes<60?minutes+'分前':Math.floor(minutes/60)+'時間前'
-  article.append(el('b',kind+'　'+item.from,kind==='異常'?'urgent':''),
+  const age=duration(Date.now()-date(item.at))+'前'
+  article.append(el('b',(decisionTag.test(item.body)?'依頼 · ':'')+kind+'　'+item.from,kind==='異常'?'urgent':''),
     el('small',item.team+'　'+timestamp(item.at)+'　'+age),
     el('div',item.body.replace(/^【(異常|承認|判断|質問|相談|完了)】/,'').trim()||kind,'message'))
+  if(decisionTag.test(item.body)){
+    article.append(pullLinks(item.body.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*\b|\bPR\s*#\d+/gi)??[]))
+  }
   const action=el('button',item.done?'未対応に戻す':'対応済みにする')
   action.onclick=async()=>{
     if(saving) return
@@ -893,22 +981,23 @@ function callRow(item){
   if(current&&!item.done){
     controls.append(el('small','現在の担当者'),chatLink(current))
   }
+  if(!current&&!item.done) controls.append(el('small','会話リンクなし'))
   article.append(controls)
+  if(!item.done&&decisionTag.test(item.body)) article.append(el('small','承認や返信は会話から。「対応済み」は記録のみ。'))
   return article
 }
 let priorCalls=''
 function showCalls(){
-  const pending=openCalls()
+  showDecisions()
+  const pending=openCalls().filter(c=>!decisionTag.test(c.body))
   const done=calls.filter(item=>item.done)
   const reports=pending.filter(item=>item.body.startsWith('【完了】')).length
   const urgent=pending.filter(item=>item.body.startsWith('【異常】')).length
-  const count=pending.filter(c=>/^【(判断|承認|質問|相談)】/.test(c.body)).length
   const key=JSON.stringify(pending.filter(c=>!c.body.startsWith('【完了】')).map(c=>c.key))
-  if(key!==priorCalls && (urgent||count)) byId('calls').open=true
+  if(key!==priorCalls && urgent) byId('calls').open=true
   priorCalls=key
-  byId('decisions').textContent=count+(callPartial?'*':'')
   byId('calls').classList.toggle('active',pending.length>0)
-  byId('badge').textContent='__RECIPIENT__ 宛て '+pending.length+' 件'+(urgent?'　異常 '+urgent+' 件':'')+(reports?'　完了報告 '+reports+' 件':'')+(callPartial?' · 一部未確認':'')
+  byId('badge').textContent='__RECIPIENT__ 宛ての他の連絡 '+pending.length+' 件'+(urgent?'　異常 '+urgent+' 件':'')+(reports?'　完了報告 '+reports+' 件':'')+(callPartial?' · 一部未確認':'')
   document.title=(pending.length?'('+pending.length+') ':'')+'agmsg · 配信モニター'
   byId('waiting').replaceChildren(...pending.map(callRow))
   byId('archiveCount').textContent='対応済み '+done.length+'件'
@@ -930,6 +1019,7 @@ async function readCalls(){
     if(data.failed.length) warnings.push('取得失敗（前回分を保持） '+data.failed.join(', '))
     if(data.missing.length) warnings.push('__RECIPIENT__ 未登録 '+data.missing.join(', '))
     byId('callStatus').textContent=warnings.join(' ／ ')||'全チーム確認　'+clock.format(new Date())
+    callsLoaded=true
     callPartial=warnings.length>0
     const retained=calls.filter(item=>data.failed.includes(item.team))
     calls=data.items.concat(retained).sort((a,b)=>Number(b.body.startsWith('【異常】'))-Number(a.body.startsWith('【異常】'))||date(b.at)-date(a.at))
@@ -937,7 +1027,8 @@ async function readCalls(){
     showFlow()
   }catch{
     callPartial=true
-    byId('decisions').textContent='—'
+    showDecisions()
+    if(!callsLoaded) byId('actionStatus').textContent='直接の依頼を取得できません。会話の推定のみ表示します。'
     byId('badge').textContent='⚠ __RECIPIENT__ 宛ての確認に失敗'
     byId('callStatus').textContent='取得済みの情報を表示しています。'
   }finally{reading=false}
@@ -958,6 +1049,7 @@ async function refresh(){
     byId('state').className='warn'
     byId('version').textContent=''
     byId('notice').textContent=(snapshot?'前回取得した情報を表示中。':'')+' ローカルサーバーと agmsg195 を確認してください。'
+    byId('actionStatus').textContent='更新できません。前回の表示が残っている場合があります。'
     if(!snapshot) for(const b of document.querySelectorAll('#metrics b')) b.textContent='—'
   }finally{
     byId('refresh').disabled=byId('team').disabled=false

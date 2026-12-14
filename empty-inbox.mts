@@ -1,3 +1,4 @@
+import {decisionTracker, recentDecisions, type Decisions} from './decisions.mts'
 import { open, stat } from 'node:fs/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { homedir } from 'node:os'
@@ -7,7 +8,7 @@ const notice = /^\[agmsg:([a-zA-Z0-9-]{1,80})\] New messages are waiting\. Check
 const day = 86400000
 const limit = 8 * 1024 * 1024
 type Check = {at:number, empty:boolean}
-type Scan = {checks:Check[], partial:boolean}
+type Scan = {checks:Check[], partial:boolean, decisions?:Decisions}
 const cache = new Map<string,{version:string,scan:Scan}>()
 
 function outputText(value:unknown):string {
@@ -63,6 +64,12 @@ export function scanRecords(lines:string[], team:string, name:string):Scan {
       waiting=false
     } else if (waiting) reset(at)
   }
+  const tracker=decisionTracker()
+  function input(text:string,at:number,human:boolean){
+    prompt(text,at)
+    const automatic=!human || !text.trim() || /^(?:<|\[agmsg:|Another Claude session|# AGENTS\.md|This session is being continued)/i.test(text.trim())
+    tracker.observe(automatic?'reset':'input',at)
+  }
   let parsed=false
   for (const line of lines) {
     if (!line || !/^\{/.test(line)) continue
@@ -73,7 +80,10 @@ export function scanRecords(lines:string[], team:string, name:string):Scan {
     if (x.type==='response_item' && x.payload) {
       parsed=true
       const p=x.payload
-      if (p.type==='message' && p.role==='user') prompt(outputText(p.content),at)
+      if (p.type==='message' && p.role==='user') input(outputText(p.content),at,true)
+      if (p.type==='message' && p.role==='assistant' && (!p.phase||p.phase==='final_answer'))
+        tracker.observe('assistant',at,outputText(p.content))
+      if (p.type==='custom_tool_call'||p.type==='function_call') tracker.observe('tool',at)
       if (p.type==='custom_tool_call') command(p.call_id,p.input)
       if (p.type==='function_call') {
         try {command(p.call_id,JSON.parse(p.arguments).cmd)} catch { /* other tool */ }
@@ -82,16 +92,20 @@ export function scanRecords(lines:string[], team:string, name:string):Scan {
     } else if ((x.type==='user'||x.type==='assistant') && x.message && !x.isSidechain) {
       parsed=true
       const content=x.message.content
-      if (typeof content==='string' && x.type==='user') prompt(content,at)
+      if (typeof content==='string' && x.type==='user') input(content,at,x.turnOrigin==='human'&&!x.isMeta)
+      if (x.type==='assistant' && Array.isArray(content)){
+        if(content.some(part=>part?.type==='tool_use')) tracker.observe('tool',at)
+        else if(content.some(part=>part?.type==='text')) tracker.observe('assistant',at,outputText(content))
+      }
       if (!Array.isArray(content)) continue
       for (const part of content) {
-        if (x.type==='user' && part.type==='text') prompt(part.text||'',at)
+        if (x.type==='user' && part.type==='text') input(part.text||'',at,x.turnOrigin==='human'&&!x.isMeta)
         if (x.type==='assistant' && part.type==='tool_use' && part.name==='Bash') command(part.id,part.input?.command)
         if (x.type==='user' && part.type==='tool_result') result(part.tool_use_id,part.content,at,part.is_error)
       }
     }
   }
-  return {checks,partial:partial||!parsed}
+  return {checks,partial:partial||!parsed,decisions:tracker.state}
 }
 
 export function summarize(scan:Scan,now=Date.now()) {
@@ -103,7 +117,7 @@ export function summarize(scan:Scan,now=Date.now()) {
     last=check.at
     if (++count>=3) alert={count,start,last}
   }
-  return {partial:scan.partial,alert:alert&&{...alert,latest:count>=3}}
+  return {partial:scan.partial,decisions:recentDecisions(scan.decisions,now),alert:alert&&{...alert,latest:count>=3}}
 }
 
 export function codexFile(id:string) {

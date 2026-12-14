@@ -47,6 +47,10 @@ With Tailscale connected on both devices, visit `http://100.64.0.10:19580/` on y
 
 ## What the dashboard counts
 
+The top panel (あなたが動かせる仕事) combines explicit requests with possible decisions inferred from the latest assistant messages. The screenshots predate this panel. It checks up to 8 MiB per conversation over the last 24 hours. One task can appear twice. Full GitHub pull request URLs become links. Bare PR numbers stay plain text.
+
+The activity section (入力後の動き) shows the most recent observed sequence per conversation, from a possible decision request to an input and then to a tool call. Check the conversation and PR to verify who responded, what they approved and whether the work succeeded. The heuristic can miss or misclassify requests.
+
 - **Decisions** are open messages to the human recipient starting with 【承認】, 【判断】, 【質問】 or 【相談】. Keep these Japanese prefixes when using English message text.
 - **Delays** include unread messages at least 15 minutes old and requests or questions with no message in the opposite direction for at least 15 minutes. Reply and repetition checks cover the most recent 100 messages per team within 24 hours.
 - **Empty inbox loops** appear after three consecutive empty inbox checks following notifications. The monitor examines the last 8 MiB of each current Codex or Claude Code transcript within a 24-hour window. Some logs and formats may be unavailable.
@@ -88,6 +92,6 @@ This reads the bus once without writing to it. The JSON uses the same format and
 
 ## Tests and upstream code
 
-Run `node --test check.test.mts flow.test.mts empty-inbox.test.mts` with synthetic data.
+Run `node --test decisions.test.mts check.test.mts flow.test.mts empty-inbox.test.mts` with synthetic data.
 
 The bundled patch and its tests target [agmsg v1.9.5](https://github.com/fujibee/agmsg/tree/v1.9.5). See [LICENSE.agmsg](LICENSE.agmsg) for upstream copyright and license terms.
