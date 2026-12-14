@@ -1,5 +1,7 @@
 # agmsg-monitor
 
+**日本語** · [English](README.en.md)
+
 Windows 上の [agmsg](https://github.com/fujibee/agmsg) を、PC とスマートフォンから確認するための非公式ダッシュボードです。最初の画面に全チームの判断待ち、未読、返信待ちの候補、通知の集約状況をまとめます。チームを選ぶとメンバー間の交信を地図で追えます。
 
 ## iPhone から担当者にマージを指示する
