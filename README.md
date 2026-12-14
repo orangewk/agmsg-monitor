@@ -56,6 +56,19 @@ node "$HOME/.agents/skills/agmsg-monitor/check.mts"
 
 このコマンドは PC 内の `/flow` を一度だけ読みます。メッセージの送信や既読の変更は行いません。表示項目を絞る機能で、チームごとのアクセス制限はありません。
 
+## PC の外から git 掲示板を読む
+
+agmsg の git 掲示板(`events/<チーム>/<env>.YYYYMM.jsonl` の形)を clone できる環境では、モニターを起動せずに集計できます。このリポジトリと掲示板を clone してから次を実行します。
+
+```sh
+node agmsg-monitor/check.mts --bus <掲示板のパス> [チーム名]
+```
+
+- 出力の形は通常のモードと同じです。メッセージ本文は返しません。
+- 各チームの直近100通から、返信待ち(reply)と同文の反復(repeat)を判定します。
+- 既読の記録を残さない参加者がいるため、未読(unread)は判定しません。unread と members は incomplete に載ります。
+- 掲示板には書き込みません。1回読むだけで、定期実行の仕組みは含みません。
+
 ## テストと上流のコード
 
 `node --test check.test.mts flow.test.mts empty-inbox.test.mts` で合成データによる判定テストを実行します。

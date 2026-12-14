@@ -7,7 +7,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { codexFile, inspectInbox } from './empty-inbox.mts'
-import { findFlags } from './flow.mts'
+import { findFlags } from './agmsg-monitor/flow.mts'
 
 const host = '127.0.0.1'
 const configFile = new URL('./monitor.local.json', import.meta.url)
