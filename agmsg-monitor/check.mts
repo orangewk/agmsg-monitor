@@ -37,6 +37,7 @@ export function busData(dir: string, now = Date.now()) {
         if (!line.trim()) continue
         let event
         try { event = JSON.parse(line) } catch { continue }
+        if (event === null || typeof event !== 'object' || Array.isArray(event)) continue
         if ((event.type ?? 'message_sent') !== 'message_sent' || typeof event.id !== 'string' || sent.has(event.id)) continue
         const at = event.at ?? event.created_at
         if (typeof event.from !== 'string' || typeof event.to !== 'string' || !Number.isFinite(Date.parse(at))) continue

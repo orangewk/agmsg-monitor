@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtempSync, mkdirSync, writeFileSync} from 'node:fs'
+import {mkdtempSync, mkdirSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {summary, busData} from './agmsg-monitor/check.mts'
@@ -19,8 +19,9 @@ test('team selection and unknown team', () => {
   assert.throws(() => summary(data,'missing'))
 })
 
-test('a cloned bus gives reply candidates and marks unread as unknown', () => {
+test('a cloned bus gives reply candidates and marks unread as unknown', t => {
   const dir = mkdtempSync(join(tmpdir(), 'bus-'))
+  t.after(() => rmSync(dir, {recursive: true, force: true}))
   mkdirSync(join(dir, 'events', 'home'), {recursive: true})
   mkdirSync(join(dir, 'events', '.hidden'))
   const sent = (id: string, from: string, to: string, at: string, body: string) =>
@@ -29,6 +30,7 @@ test('a cloned bus gives reply candidates and marks unread as unknown', () => {
     sent('1', 'a', 'b', '2026-01-01T00:00:00Z', '【依頼】private'),
     sent('1', 'a', 'b', '2026-01-01T00:00:00Z', '【依頼】private'),
     'not json',
+    'null',
     JSON.stringify({type:'message_read', ref:'1', at:'2026-01-01T00:01:00Z', env:'b-env'}),
     sent('2', 'c', 'a', '2026-01-01T00:00:00Z', '質問？'),
     ''
