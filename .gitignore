@@ -24,3 +24,8 @@
 !decisions.test.mts
 !monitor.test.mts
 !mobile.check.cjs
+
+!agmsg-v1.9.5-windows-latency.patch
+!windows-latency.test.sh
+!Invoke-HeavyCpu.ps1
+!docs/windows-latency.md
