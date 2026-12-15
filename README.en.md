@@ -97,7 +97,7 @@ node agmsg-monitor/check.mts --calls                              # read the PC 
 node agmsg-monitor/check.mts --calls --bus <path-to-bus> <recipient>  # read a cloned Git bus
 ```
 
-Returns asks to the recipient from the last 7 days as JSON with the tag, sender, team, time and up to three pull-request references. Bodies are omitted. Asks start with 【判断】【承認】【質問】【相談】【依頼】【確認】 or end with a question mark (`tag: "?"`). The PC mode skips items marked done on the dashboard; the bus mode treats an ask as answered once the recipient later sends anything to its sender. Nothing is written.
+Returns asks to the recipient from the last 7 days as JSON with the tag, sender, team, time and up to three pull-request references. Bodies are omitted. Asks start with 【判断】【承認】【質問】【相談】【依頼】【確認】 or end with a question mark (`tag: "?"`). The PC mode skips items marked done on the dashboard; the bus mode drops an ask only when a later message from the recipient names its id in `reply_to` or `ref`. Any other later message to the same sender keeps the ask listed with `maybe_answered: true`, so answering one of two asks never hides the other. Nothing is written.
 
 ## Tests and upstream code
 

@@ -31,7 +31,7 @@ function busTeams(dir: string) {
 
 function busMessages(dir: string, team: string) {
   const root = join(dir, 'events')
-  const sent = new Map<string, {from: string, to: string, at: string, body?: string}>()
+  const sent = new Map<string, {from: string, to: string, at: string, body?: string, reply_to?: string, ref?: string}>()
   for (const file of readdirSync(join(root, team)).filter(name => name.endsWith('.jsonl')).sort()) {
     for (const line of readFileSync(join(root, team, file), 'utf8').split(/\r?\n/)) {
       if (!line.trim()) continue
@@ -41,7 +41,9 @@ function busMessages(dir: string, team: string) {
       if ((event.type ?? 'message_sent') !== 'message_sent' || typeof event.id !== 'string' || sent.has(event.id)) continue
       const at = event.at ?? event.created_at
       if (typeof event.from !== 'string' || typeof event.to !== 'string' || !Number.isFinite(Date.parse(at))) continue
-      sent.set(event.id, {from: event.from, to: event.to, at, body: typeof event.body === 'string' ? event.body : undefined})
+      sent.set(event.id, {from: event.from, to: event.to, at, body: typeof event.body === 'string' ? event.body : undefined,
+        reply_to: typeof event.reply_to === 'string' ? event.reply_to : undefined,
+        ref: typeof event.ref === 'string' ? event.ref : undefined})
     }
   }
   return sent
@@ -79,7 +81,7 @@ export function callOf(team: string, from: string, at: string, body: unknown, ke
   return {team, from, at, tag, refs: refs.slice(0, 3), key}
 }
 
-function callList(calls: Call[], now: number) {
+function callList<T extends Call>(calls: T[], now: number) {
   return calls.filter(call => now - Date.parse(call.at) <= callWindow && Date.parse(call.at) <= now)
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
 }
@@ -93,22 +95,25 @@ export function pcCalls(data: {items: {key: string, team: string, from: string, 
     calls: callList(calls, now)}
 }
 
-// Reads asks to recipient from a cloned git bus. An ask counts as answered once the
-// recipient sends anything to its sender in the same team later on.
+// Reads asks to recipient from a cloned git bus. An ask is resolved only by a later message
+// from the recipient that names its id in reply_to or ref. Any other later message to the
+// same sender (another topic, or one of two asks) only sets maybe_answered; the ask stays listed.
 export function busCalls(dir: string, recipient: string, now = Date.now()) {
   if (!teamName.test(recipient)) throw new Error('Invalid recipient')
-  const calls: Call[] = []
+  const calls: (Call & {maybe_answered: boolean})[] = []
   for (const team of busTeams(dir)) {
     const sent = busMessages(dir, team)
-    const answered = new Map<string, number>()
+    const resolved = new Set<string>()
+    const lastTo = new Map<string, number>()
     for (const m of sent.values()) if (m.from === recipient) {
-      answered.set(m.to, Math.max(answered.get(m.to) ?? 0, Date.parse(m.at)))
+      for (const id of [m.reply_to, m.ref]) if (id) resolved.add(id)
+      lastTo.set(m.to, Math.max(lastTo.get(m.to) ?? 0, Date.parse(m.at)))
     }
     for (const [id, m] of sent) {
-      if (m.to !== recipient || m.from === recipient || (answered.get(m.from) ?? 0) > Date.parse(m.at)) continue
+      if (m.to !== recipient || m.from === recipient || resolved.has(id)) continue
       const key = createHash('sha256').update(JSON.stringify([team, id, m.at, m.from])).digest('hex')
       const call = callOf(team, m.from, m.at, m.body, key)
-      if (call) calls.push(call)
+      if (call) calls.push({...call, maybe_answered: (lastTo.get(m.from) ?? 0) > Date.parse(m.at)})
     }
   }
   return {at: new Date(now).toISOString(), source: 'bus', missing: [], failed: [], calls: callList(calls, now)}

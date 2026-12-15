@@ -65,23 +65,28 @@ test('asks to a person keep only tag, refs and timing', () => {
   assert.deepEqual(out.missing, ['quiet'])
 })
 
-test('a cloned bus gives open asks to a person', t => {
+test('a cloned bus resolves an ask only by an explicit reply', t => {
   const dir = mkdtempSync(join(tmpdir(), 'bus-'))
   t.after(() => rmSync(dir, {recursive: true, force: true}))
   mkdirSync(join(dir, 'events', 'home'), {recursive: true})
-  const sent = (id: string, from: string, to: string, at: string, body: string) =>
-    JSON.stringify({type:'message_sent', id, env:from+'-env', team:'home', from, to, body, at, created_at:at})
+  const sent = (id: string, from: string, to: string, at: string, body: string, extra = {}) =>
+    JSON.stringify({type:'message_sent', id, env:from+'-env', team:'home', from, to, body, at, created_at:at, ...extra})
   writeFileSync(join(dir, 'events', 'home', 'x.202601.jsonl'), [
     sent('1', 'a', 'orange', '2026-01-01T00:00:00Z', '【判断】private A か B か'),
-    sent('2', 'b', 'orange', '2026-01-01T00:00:00Z', '【承認】private PR #7'),
-    sent('3', 'orange', 'a', '2026-01-01T00:10:00Z', 'A で'),
-    sent('4', 'c', 'orange', '2026-01-01T00:20:00Z', '【報告】private'),
-    sent('5', 'c', 'omi', '2026-01-01T00:20:00Z', '【判断】private')
+    sent('2', 'a', 'orange', '2026-01-01T00:01:00Z', '【承認】private PR #7'),
+    sent('3', 'orange', 'a', '2026-01-01T00:10:00Z', 'A で', {reply_to:'1'}),
+    sent('4', 'b', 'orange', '2026-01-01T00:02:00Z', '【質問】private'),
+    sent('5', 'orange', 'b', '2026-01-01T00:12:00Z', '別件の連絡'),
+    sent('6', 'c', 'orange', '2026-01-01T00:20:00Z', '【報告】private'),
+    sent('7', 'c', 'omi', '2026-01-01T00:20:00Z', '【判断】private')
   ].join('\n') + '\n')
   const out = busCalls(dir, 'orange', Date.parse('2026-01-01T01:00:00Z'))
   assert.ok(!JSON.stringify(out).includes('private'))
-  assert.deepEqual(out.calls.map(({team, from, tag, refs}) => ({team, from, tag, refs})),
-    [{team:'home', from:'b', tag:'承認', refs:['PR #7']}])
+  // One of two asks answered: only that one goes. An unrelated message keeps the ask, flagged.
+  assert.deepEqual(out.calls.map(({from, tag, refs, maybe_answered}) => ({from, tag, refs, maybe_answered})), [
+    {from:'a', tag:'承認', refs:['PR #7'], maybe_answered:true},
+    {from:'b', tag:'質問', refs:[], maybe_answered:true}
+  ])
   assert.match(out.calls[0].key, /^[a-f0-9]{64}$/)
   assert.throws(() => busCalls(dir, '../x'))
 })
