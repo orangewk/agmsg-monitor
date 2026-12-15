@@ -16,6 +16,7 @@ node "$HOME/.agents/skills/agmsg-monitor/check.mts"
 - 送受信者と時刻を根拠に、必要な場合だけ担当チームで状況を確認する。候補だけを理由に催促や停止を実行しない。
 - サーバーが停止中なら取得できないことを伝える。繰り返し照会しない。
 - PC の外(クラウドのセッションなど)では、clone した agmsg の git 掲示板を `--bus` で読む。`node agmsg-monitor/check.mts --bus <掲示板のパス> [チーム名]`。返すのは返信待ち(reply)と同文の反復(repeat)だけで、既読を書かない参加者がいるため unread と members は incomplete になる。
+- 人間宛ての未対応の依頼は `--calls`(PC のモニター)か `--calls --bus <掲示板のパス> <宛先名>` で、札・送り主・時刻・PR 番号だけを返す。本文は返さない。
 
 ## 改善案
 

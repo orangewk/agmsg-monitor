@@ -90,6 +90,15 @@ node agmsg-monitor/check.mts --bus <path-to-bus> [team]
 
 This reads the bus once without writing to it. The JSON uses the same format and omits message bodies. It checks the last 100 messages per team for possible delays (`reply`) and repeated text (`repeat`). Some participants omit read receipts, so the command skips unread detection and lists `unread` and `members` under `incomplete`.
 
+## List open asks to a person without bodies
+
+```sh
+node agmsg-monitor/check.mts --calls                              # read the PC monitor's /calls once
+node agmsg-monitor/check.mts --calls --bus <path-to-bus> <recipient>  # read a cloned Git bus
+```
+
+Returns asks to the recipient from the last 7 days as JSON with the tag, sender, team, time and up to three pull-request references. Bodies are omitted. Asks start with 【判断】【承認】【質問】【相談】【依頼】【確認】 or end with a question mark (`tag: "?"`). The PC mode skips items marked done on the dashboard; the bus mode treats an ask as answered once the recipient later sends anything to its sender. Nothing is written.
+
 ## Tests and upstream code
 
 Run `node --test decisions.test.mts check.test.mts flow.test.mts empty-inbox.test.mts` with synthetic data.

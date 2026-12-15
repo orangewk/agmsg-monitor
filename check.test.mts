@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {mkdtempSync, mkdirSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {summary, busData} from './agmsg-monitor/check.mts'
+import {summary, busData, busCalls, pcCalls} from './agmsg-monitor/check.mts'
 
 const flag = {kind:'reply', from:'a', to:'b', at:'2026-01-01T00:00:00Z', count:1}
 const data = {at:0, groups:[
@@ -44,4 +44,44 @@ test('a cloned bus gives reply candidates and marks unread as unknown', t => {
   assert.deepEqual(summary(data), {at:'2026-01-01T01:00:00.000Z', checked:1,
     incomplete:[{team:'home', missing:['members', 'unread']}],
     candidates:[{team:'home', kind:'reply', from:'a', to:'b', at:'2026-01-01T00:00:00Z', count:1}]})
+})
+
+test('asks to a person keep only tag, refs and timing', () => {
+  const now = Date.parse('2026-01-08T00:00:00Z')
+  const data = {missing:['quiet'], failed:[], items:[
+    {key:'k1', team:'one', from:'a', at:'2026-01-07T00:00:00Z', body:'【承認】private PR #42 をマージしてよいですか？', done:false},
+    {key:'k2', team:'one', from:'b', at:'2026-01-07T01:00:00Z', body:'【判断】private', done:true},
+    {key:'k3', team:'two', from:'c', at:'2026-01-07T02:00:00Z', body:'【完了】private?', done:false},
+    {key:'k4', team:'two', from:'d', at:'2025-12-01T00:00:00Z', body:'【質問】private', done:false},
+    {key:'k5', team:'two', from:'e', at:'2026-01-07T03:00:00Z', body:'private でよいですか？', done:false},
+    {key:'k6', team:'two', from:'f', at:'2026-01-07T04:00:00Z', body:'private', done:false}
+  ]}
+  const out = pcCalls(data, now)
+  assert.ok(!JSON.stringify(out).includes('private'))
+  assert.deepEqual(out.calls, [
+    {team:'one', from:'a', at:'2026-01-07T00:00:00Z', tag:'承認', refs:['PR #42'], key:'k1'},
+    {team:'two', from:'e', at:'2026-01-07T03:00:00Z', tag:'?', refs:[], key:'k5'}
+  ])
+  assert.deepEqual(out.missing, ['quiet'])
+})
+
+test('a cloned bus gives open asks to a person', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'bus-'))
+  t.after(() => rmSync(dir, {recursive: true, force: true}))
+  mkdirSync(join(dir, 'events', 'home'), {recursive: true})
+  const sent = (id: string, from: string, to: string, at: string, body: string) =>
+    JSON.stringify({type:'message_sent', id, env:from+'-env', team:'home', from, to, body, at, created_at:at})
+  writeFileSync(join(dir, 'events', 'home', 'x.202601.jsonl'), [
+    sent('1', 'a', 'orange', '2026-01-01T00:00:00Z', '【判断】private A か B か'),
+    sent('2', 'b', 'orange', '2026-01-01T00:00:00Z', '【承認】private PR #7'),
+    sent('3', 'orange', 'a', '2026-01-01T00:10:00Z', 'A で'),
+    sent('4', 'c', 'orange', '2026-01-01T00:20:00Z', '【報告】private'),
+    sent('5', 'c', 'omi', '2026-01-01T00:20:00Z', '【判断】private')
+  ].join('\n') + '\n')
+  const out = busCalls(dir, 'orange', Date.parse('2026-01-01T01:00:00Z'))
+  assert.ok(!JSON.stringify(out).includes('private'))
+  assert.deepEqual(out.calls.map(({team, from, tag, refs}) => ({team, from, tag, refs})),
+    [{team:'home', from:'b', tag:'承認', refs:['PR #7']}])
+  assert.match(out.calls[0].key, /^[a-f0-9]{64}$/)
+  assert.throws(() => busCalls(dir, '../x'))
 })
