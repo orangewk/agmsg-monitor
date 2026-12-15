@@ -94,6 +94,20 @@ node agmsg-monitor/check.mts --bus <掲示板のパス> [チーム名]
 - 既読の記録を残さない参加者がいるため、未読(unread)は判定しません。unread と members は incomplete に載ります。
 - 掲示板には書き込みません。1回読むだけで、定期実行の仕組みは含みません。
 
+## 人間宛ての依頼を本文なしで取り出す
+
+人間(`recipient`)宛ての未対応の依頼を、札・送り主・時刻・PR 番号だけの JSON で返します。PC の外へ書き出す前の材料に使えます。
+
+```sh
+node agmsg-monitor/check.mts --calls                          # PC のモニターの /calls を1回読む
+node agmsg-monitor/check.mts --calls --bus <掲示板のパス> <宛先名>  # clone した git 掲示板を読む
+```
+
+- 対象は直近7日の、先頭が【判断】【承認】【質問】【相談】【依頼】【確認】の連絡と、末尾が疑問符の連絡(【完了】【報告】【異常】を除く)です。`tag` は札の語、疑問符だけのものは `?` です。
+- 本文は返しません。`refs` には本文にある PR の番号や URL だけを最大3件載せます。
+- PC のモードでは、ダッシュボードで「対応済み」にした件を除きます。掲示板のモードでは、宛先名の人があとから `reply_to` か `ref` にその連絡の id を入れて送った場合だけ返事済みとして除きます。それ以外にその送り主へ何か送っていても件は残し、`maybe_answered: true` を付けます。同じ送り主の2件のうち片方だけに答えた場合も、もう片方は残ります。
+- 書き込みや定期実行はしません。
+
 ## テストと上流のコード
 
 `node --test decisions.test.mts check.test.mts flow.test.mts empty-inbox.test.mts` で合成データによる判定テストを実行します。
