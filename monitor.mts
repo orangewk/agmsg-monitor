@@ -23,11 +23,11 @@ const page = readFileSync(new URL('./index.html', import.meta.url),'utf8').repla
 const scripts = '~/.agents/skills/agmsg195/scripts/'
 const bash = 'C:/Program Files/Git/bin/bash.exe'
 
-function run(command: string, args?: string[]): Promise<string> {
+function run(command: string, args?: string[], timeout=15000): Promise<string> {
   return new Promise((resolve, reject) => {
     const invocation = args ? [command, 'agmsg-monitor', ...args] : [scripts + command]
     execFile(bash, ['-lc', ...invocation], {
-      windowsHide: true, timeout: 15000, maxBuffer: 16777216, encoding: 'utf8'
+      windowsHide: true, timeout, maxBuffer: 16777216, encoding: 'utf8'
     }, (error, stdout) => {
       // daemon status also emits valid JSON when the daemon is down.
       if (error && !(command.startsWith('agmsg daemon') && error.code === 1 && stdout.trim())) {
@@ -37,7 +37,15 @@ function run(command: string, args?: string[]): Promise<string> {
   })
 }
 
-async function rows(args: string) {
+const queries=new Map<string,ReturnType<typeof queryRows>>()
+function rows(args: string) {
+  const pending=queries.get(args)
+  if(pending) return pending
+  const result=queryRows(args).finally(()=>queries.delete(args))
+  queries.set(args,result)
+  return result
+}
+async function queryRows(args: string) {
   const raw = await run('api.sh get teams' + args)
   return raw ? raw.split(/\r?\n/).map(line => JSON.parse(line)) : []
 }
@@ -117,17 +125,43 @@ async function status() {
 // Same read-only operation as history.sh. Agent names are positional parameters.
 async function unreadRecords(team: string,roster:{types:string[],name:string}[]) {
   const names = roster.filter(member => !member.types.includes('agmsg-app')).map(member => member.name)
-  if (!names.length) return []
+  // Keep each Git Bash invocation small. Share in-flight reads between the
+  // overview and team detail, but never reuse a result for a changed roster.
+  const key=JSON.stringify([team,names])
+  const running=unreadScans.get(key)
+  if (running) return running
+  const scan=readBatches(team,names).finally(()=>unreadScans.delete(key))
+  unreadScans.set(key,scan)
+  return scan
+}
+const unreadScans=new Map<string,ReturnType<typeof readBatches>>()
+async function readBatches(team:string,names:string[]){
+  const records=[]
+  // At most two concurrent batches per team. A failed batch invalidates the whole scan.
+  for(let i=0;i<names.length;i+=8){
+    const batches=[names.slice(i,i+4),names.slice(i+4,i+8)].filter(batch=>batch.length)
+    const results=await Promise.all(batches.map(batch=>readBatch(team,batch)))
+    records.push(...results.flat())
+  }
+  return records
+}
+async function readBatch(team:string,names:string[]){
   const result = await run(`set -eo pipefail
 source ~/.agents/skills/agmsg195/scripts/lib/storage.sh
 agmsg_storage_load
 team="$1"
 shift
+# Match watch.sh: warm the driver's per-cycle cache in this shell, not a subshell.
+if [ "$#" -gt 1 ] && declare -F _agmsg_partition_load >/dev/null; then
+  agmsg_storage_dir >/dev/null
+  _AGMSG_POLL_CYCLE_EPOCH=$((_AGMSG_POLL_CYCLE_EPOCH + 1))
+  _agmsg_partition_load "$team" >/dev/null
+fi
 storage_store_exists "$team" || exit 1
 for member in "$@"; do
   storage_list_unread "$team" "$member"
   printf '\\n'
-done`, [team,...names])
+done`, [team,...names], 30000)
   return result.split(/\r?\n/).filter(Boolean).map(line => {
     const {from,to,at}=JSON.parse(line)
     if (!from || !names.includes(to) || !Number.isFinite(Date.parse(at))) throw Error('unexpected unread record')

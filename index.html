@@ -795,7 +795,7 @@ byId('inspect').onclick=async()=>{
   list.replaceChildren()
   try{
     const result=await fetch('/snapshot?unread&team='+encodeURIComponent(snapshot.team),
-      {headers:{'X-Monitor':'1'},signal:AbortSignal.timeout(35000)})
+      {headers:{'X-Monitor':'1'},signal:AbortSignal.timeout(60000)})
     if(!result.ok) throw Error()
     const data=await result.json()
     if(version!==scanVersion||snapshot.team!==data.team) return
