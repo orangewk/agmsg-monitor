@@ -29,3 +29,5 @@
 !windows-latency.test.sh
 !Invoke-HeavyCpu.ps1
 !docs/windows-latency.md
+!MonitorTray.cs
+!Install-Tray.ps1

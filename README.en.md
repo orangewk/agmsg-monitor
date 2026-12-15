@@ -31,6 +31,12 @@ Tested with Node.js 24.22.1, Git for Windows and agmsg v1.9.5. No additional npm
 2. To collect messages for a human, set `recipient` in `monitor.local.json` to the name of an agmsg-app member registered on the team. The default is `operator`.
 3. Run `node monitor.mts` from the repository root and visit the [local dashboard](http://127.0.0.1:19580/). Press Ctrl+C to stop. Alternatively, run `agmsg-monitor.cmd` to start it in the background.
 
+### Start automatically at Windows sign-in
+
+Run `./Install-Tray.ps1` from this checkout in PowerShell 7. The installer uses the Windows .NET Framework 4.x compiler and adds per-user Startup and Start menu shortcuts. It reuses an existing dashboard. If you move Node or the checkout, exit the tray icon and reinstall.
+
+Double-click the icon to open the dashboard. Right-click to refresh the status or copy the phone URL. The icon checks the configured home pages every 30 seconds. Green means they respond, amber indicates startup or a pending Tailscale connection, and red means the local page is unavailable. This does not check the phone itself or agmsgd. Exiting the icon leaves the server running. Disable **agmsg Monitor** in Windows Settings → Apps → Startup to stop launching it at sign-in.
+
 ## Connect your phone
 
 By default only the PC can connect. To use Tailscale, save this example as `monitor.local.json`, replace both addresses with your devices’ Tailscale IPv4 addresses and restart the monitor.
