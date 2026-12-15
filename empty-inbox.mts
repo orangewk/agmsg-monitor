@@ -68,7 +68,7 @@ export function scanRecords(lines:string[], team:string, name:string):Scan {
   function input(text:string,at:number,human:boolean){
     prompt(text,at)
     const automatic=!human || !text.trim() || /^(?:<|\[agmsg:|Another Claude session|# AGENTS\.md|This session is being continued)/i.test(text.trim())
-    tracker.observe(automatic?'reset':'input',at)
+    tracker.observe(automatic?'automatic':'input',at)
   }
   let parsed=false
   for (const line of lines) {
@@ -98,8 +98,12 @@ export function scanRecords(lines:string[], team:string, name:string):Scan {
         else if(content.some(part=>part?.type==='text')) tracker.observe('assistant',at,outputText(content))
       }
       if (!Array.isArray(content)) continue
+      if(x.type==='user'){
+        const parts=content.filter(part=>part?.type==='text').map(part=>part.text||'')
+        const real=parts.filter(text=>!/^<ide_/i.test(text.trim()))
+        if(parts.length) input((real.length?real:parts).join('\n'),at,x.turnOrigin==='human'&&!x.isMeta)
+      }
       for (const part of content) {
-        if (x.type==='user' && part.type==='text') input(part.text||'',at,x.turnOrigin==='human'&&!x.isMeta)
         if (x.type==='assistant' && part.type==='tool_use' && part.name==='Bash') command(part.id,part.input?.command)
         if (x.type==='user' && part.type==='tool_result') result(part.tool_use_id,part.content,at,part.is_error)
       }

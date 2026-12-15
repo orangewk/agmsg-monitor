@@ -10,7 +10,7 @@ export function findFlags(messages:Message[]|null,unread:Message[]|null,now=Date
   const pending=new Map<string,Flag>()
   const asks=new Map<string,Message>()
   const repeats=new Map<string,{text:string,at:string,count:number}>()
-  const eligible=(m:Message)=>m.from&&m.to&&m.from!==m.to&&m.to!==recipient&&Number.isFinite(Date.parse(m.at))
+  const eligible=(m:Message)=>m.from&&m.to&&m.from!==m.to&&m.to!==recipient&&Date.parse(m.at)<=now
   for(const m of unread??[]){
     if(!eligible(m)) continue
     const id=key(m.from,m.to)
@@ -43,7 +43,8 @@ export function findFlags(messages:Message[]|null,unread:Message[]|null,now=Date
     if(repeats.get(id)?.count===3) flags.push({kind:'repeat',from:m.from,to:m.to,at:m.at,count:3})
   }
   for(const [id,m] of asks){
-    if(now-Date.parse(m.at)>=threshold&&!pending.has(id)) flags.push({kind:'reply',from:m.from,to:m.to,at:m.at,count:1})
+    const unread=pending.get(id)
+    if(now-Date.parse(m.at)>=threshold&&(!unread||now-Date.parse(unread.at)<threshold)) flags.push({kind:'reply',from:m.from,to:m.to,at:m.at,count:1})
   }
   return flags.sort((a,b)=>Date.parse(a.at)-Date.parse(b.at))
 }

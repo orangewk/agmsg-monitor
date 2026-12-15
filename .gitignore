@@ -22,3 +22,5 @@
 !docs/team-en.png
 !decisions.mts
 !decisions.test.mts
+!monitor.test.mts
+!mobile.check.cjs

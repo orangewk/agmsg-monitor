@@ -28,3 +28,10 @@ test('three messages in one direction, never return their text',()=>{
   assert.ok(!JSON.stringify(flags).includes('報告'))
   assert.deepEqual(findFlags([...repeated,msg(1.5,'回答','b','a')],[],now),[])
 })
+
+test('a fresh unread follow-up must not hide an older unanswered request',()=>{
+  const messages=[msg(55),msg(1,'補足')]
+  assert.deepEqual(findFlags(messages,[messages[1]],now).map(f=>f.kind),['reply'])
+  assert.deepEqual(findFlags(messages,messages,now).map(f=>f.kind),['unread'])
+  assert.deepEqual(findFlags([...messages,msg(-1,'回答','b','a')],[],now).map(f=>f.kind),['reply'])
+})

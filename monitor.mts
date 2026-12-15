@@ -67,6 +67,7 @@ async function claudeLinks() {
 }
 
 async function status() {
+  const checkedAt=Date.now()
   const data = JSON.parse(await run('agmsg daemon status --json'))
   const bridges = await claudeLinks()
   const seats = []
@@ -105,7 +106,7 @@ async function status() {
   if (data.install_verify_warning) warnings.push('インストール状態に警告があります')
   if (data.poll_timeout) warnings.push('状態取得のタイムアウトを検出')
   return {
-    text: data.text, seats, warnings,
+    checkedAt, text: data.text, seats, warnings,
     expired: data.codex_expired?.map((item: {seat: string, created_at: string}) =>
       ({ ...destination(item.seat), at: item.created_at })) ?? null,
     pending: data.codex_pending?.map((item: {seat: string, created_at: string}) =>
@@ -319,7 +320,7 @@ const handle: RequestListener = async (req, res) => {
       current = {team, time: lastVisit, result: collect(team)}
     }
     const snapshot = await current.result
-    res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({...snapshot, teams}))
+    res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({...snapshot, teams, serverAt:Date.now()}))
   } catch {
     res.writeHead(503).end()
   }

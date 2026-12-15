@@ -91,6 +91,7 @@ footer{margin:20px 0}
 #chatList small{display:block;overflow-wrap:anywhere}
 .chatLink{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 12px;border-radius:10px;white-space:nowrap;text-decoration:none;font-weight:600;color:#82efd4;border:1px solid #397363;background:#133b38}
 .chatLink.claude{color:#ffbf94;background:#382923;border-color:#885438}
+.chatLink[aria-disabled]{opacity:.6;cursor:pointer}
 .chatLink:hover,.chatLink:focus-visible{outline:2px solid currentColor}
 #agentChat:not(:empty){padding:10px 0;justify-content:center;overflow-wrap:anywhere}
 .wave{fill:none;stroke:#ff9d45;stroke-width:2;transform-box:fill-box;transform-origin:center}
@@ -155,7 +156,7 @@ summary:focus-visible,button:focus-visible{outline:2px solid #98eeda}
 <div id="office">
 <div class="row"><h2>全社の状況</h2><small id="scope">全チームを確認中</small></div>
 <div id="metrics">
-<button data-panel="actions">判断待ち<b id="decisions">…</b></button>
+<button data-panel="actions">依頼 / 推定<b id="decisions">…</b></button>
 <button data-panel="flow">詰まり候補<b id="stuck">…</b></button>
 <button data-panel="loops">異常候補<b id="issues">…</b></button>
 <button data-panel="auto">自動集約<b id="batches">…</b></button>
@@ -458,13 +459,27 @@ play.onclick=()=>{
   replayTimer=setInterval(step,1250)
 }
 byId('resetMap').onclick=()=>selectAgent('')
+let routeTimer
+function invalidateRoutes(){
+  if(snapshot) snapshot.validUntil=0
+  clearTimeout(routeTimer)
+  for(const link of document.querySelectorAll('.chatLink')){
+    link.removeAttribute('href')
+    link.setAttribute('aria-disabled','true')
+  }
+}
+function currentSeat(seat){
+  return Date.now()<snapshot?.validUntil && snapshot.daemon?.seats.some(s=>
+    s.team===seat.team&&s.name===seat.name&&s.chat===seat.chat&&s.label===seat.label)
+}
 function chatLink(seat){
   const link=el('a',seat.label+' ↗','chatLink push'+(seat.label==='Claude Code'?' claude':''))
-  link.href=seat.chat
+  if(currentSeat(seat)) link.href=seat.chat
+  else link.setAttribute('aria-disabled','true')
   link.rel='noreferrer noopener'
   link.setAttribute('aria-label',seat.team+' の '+seat.name+' の会話を '+seat.label+' で開く')
   link.onclick=event=>{
-    if(!snapshot||Date.now()-snapshot.at>30000){
+    if(!currentSeat(seat)||!link.hasAttribute("href")){
       event.preventDefault()
       byId('notice').textContent='接続先を更新します。更新後にもう一度タップしてください。'
       refresh()
@@ -540,10 +555,10 @@ function showFlow(){
   if(key!==flowKey) byId('flow').open=waits.length>0
   flowKey=key
   byId('flow').classList.toggle('active',!!waits.length)
-  const unread=groups.reduce((n,g)=>n+(g.unread||0),0)
+  const unread=groups.some(g=>Number.isFinite(g.unread))?groups.reduce((n,g)=>n+(g.unread||0),0):'—'
   const mark=flowError||failed.length?'*':''
-  byId('stuck').textContent=flowData?waits.length+mark:flowError?'—':'…'
-  byId('flowTitle').textContent=flowData?'詰まり候補 '+waits.length+' 件　未読 '+unread+' 通'+(mark?' · 一部未確認':''):flowError?'詰まりの取得に失敗':'全チームの未読と返信を確認中…'
+  byId('stuck').textContent=flowData?(waits.length||unread!=='—'?waits.length:'—')+mark:flowError?'—':'…'
+  byId('flowTitle').textContent=flowData?'詰まり候補 '+(waits.length||unread!=='—'?waits.length:'—')+' 件　未読 '+unread+' 通'+(mark?' · 一部未確認':''):flowError?'詰まりの取得に失敗':'全チームの未読と返信を確認中…'
   byId('flowList').replaceChildren(...waits.slice(0,3).map(flagRow))
   byId('extraFlags').hidden=waits.length<=3
   byId('extraTitle').textContent='残り '+Math.max(0,waits.length-3)+' 件を表示'
@@ -636,11 +651,14 @@ let wide=true
 let loadingSky=false
 let switching=false
 async function requestTeam(team){
+  const start=Date.now()
   const result=await fetch('/snapshot?team='+encodeURIComponent(team),{
     headers:{'X-Monitor':'1'},signal:AbortSignal.timeout(35000)
   })
   if(!result.ok) throw Error()
-  return result.json()
+  const data=await result.json()
+  const age=data.serverAt-data.daemon?.checkedAt
+  return {...data,validUntil:Number.isFinite(age)&&age>=0?start+30000-age:0}
 }
 function drawSky(){
   const teams=snapshot.teams
@@ -750,14 +768,17 @@ async function enterTeam(team,x=.5,y=.5){
   if(switching) return
   switching=true
   try{
-    let data=summaries.get(team)
-    if(!data||Date.now()-data.at>15000) data=await requestTeam(team)
+    const cached=summaries.get(team)
+    const data=cached&&Date.now()-cached.at<=15000?
+      {...cached,daemon:snapshot.validUntil>Date.now()?snapshot.daemon:null,validUntil:snapshot.validUntil,teams:snapshot.teams}:
+      await requestTeam(team)
     if(data.team!==team) throw Error()
     setView(false)
     mapKey=undefined
-    render({...data,daemon:data.daemon??snapshot.daemon,teams:snapshot.teams})
+    render(data)
     zoom(chart,.25,x,y)
   }catch{
+    invalidateRoutes()
     byId('team').value=snapshot.team
     byId('notice').textContent='チームを取得できません。もう一度タップしてください。'
   }finally{switching=false}
@@ -807,7 +828,10 @@ function render(data){
     byId('unread').replaceChildren()
   }
   snapshot=data
-  summaries.set(data.team,data)
+  clearTimeout(routeTimer)
+  if(data.validUntil) routeTimer=setTimeout(invalidateRoutes,Math.max(0,data.validUntil-Date.now()))
+  const {daemon,validUntil,...feed}=data
+  summaries.set(data.team,feed)
   byId('detailTab').textContent=data.team+' の地図'
   byId('content').hidden=false
   options('team',['',...data.teams],wide?'':data.team)
@@ -882,7 +906,7 @@ let reading=false
 let saving=false
 let revision=0
 function openCalls(){return calls.filter(item=>!item.done)}
-const decisionTag=/^【(判断|承認|質問|相談)】/
+const decisionTag=/^\s*(?:【(判断|承認|質問|相談|依頼|確認)】|(?!【(?:完了|報告|異常)】)[\s\S]*[？?]\s*$)/
 function duration(ms){
   if(!Number.isFinite(ms)||ms<0) return '不明'
   if(ms<60000) return Math.floor(ms/1000)+'秒'
@@ -931,11 +955,13 @@ function showDecisions(){
     box.append(card)
   }
   const total=requests.length+inferred.length
+  const explicit=callsLoaded&&(callsCovered||requests.length)?requests.length:'—'
+  const estimated=visible.length&&(!visible.every(s=>s.inboxScan.partial)||inferred.length)?inferred.length:'—'
   const mark=partial||callPartial||!callsLoaded?'*':''
-  byId('decisions').textContent=(!callsLoaded&&!visible.length)?'—':total+mark
-  byId('actionCount').textContent='依頼 '+(callsLoaded?requests.length:'—')+' · 推定 '+(visible.length?inferred.length:'—')
+  byId('decisions').textContent=explicit+'/'+estimated+mark
+  byId('actionCount').textContent='依頼 '+explicit+' · 推定 '+estimated
   byId('actionStatus').textContent='会話 '+visible.length+'/'+seats.length+' 件を確認'+(partial?'（一部未確認）':'')+
-    (!callsLoaded?' · 直接の依頼を確認中':callPartial?' · 直接の依頼に未確認あり':'')+
+    (callsFailed?' · 直接の依頼を取得できません'+(callsLoaded?'（前回分）':''):!callsLoaded?' · 直接の依頼を確認中':callPartial?' · 直接の依頼に未確認あり':'')+
     (total?(requests.length&&inferred.length?'。同じ案件が両方に出ることがあります。':'。'):'。'+(mark?'確認できた範囲で候補なし。':'候補なし。'))
   const log=byId('actionLog')
   log.hidden=!recent.length
@@ -947,14 +973,15 @@ function showDecisions(){
     return card
   }))
 }
-let callsLoaded=false
+let callsLoaded=false,callsFailed=false,callsCovered=false
 function callRow(item){
   const article=el('article','','item')
-  const kind=item.body.match(/^【(異常|承認|判断|質問|相談|完了)】/)?.[1]||'連絡'
-  const age=duration(Date.now()-date(item.at))+'前'
+  const kind=item.body.match(/^【(異常|承認|判断|質問|相談|依頼|確認|完了)】/)?.[1]||'連絡'
+  const elapsed=duration(Date.now()-date(item.at))
+  const age=elapsed==='不明'?'時刻不明':elapsed+'前'
   article.append(el('b',(decisionTag.test(item.body)?'依頼 · ':'')+kind+'　'+item.from,kind==='異常'?'urgent':''),
     el('small',item.team+'　'+timestamp(item.at)+'　'+age),
-    el('div',item.body.replace(/^【(異常|承認|判断|質問|相談|完了)】/,'').trim()||kind,'message'))
+    el('div',item.body.replace(/^【(異常|承認|判断|質問|相談|依頼|確認|完了)】/,'').trim()||kind,'message'))
   if(decisionTag.test(item.body)){
     article.append(pullLinks(item.body.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*\b|\bPR\s*#\d+/gi)??[]))
   }
@@ -1019,6 +1046,8 @@ async function readCalls(){
     if(data.failed.length) warnings.push('取得失敗（前回分を保持） '+data.failed.join(', '))
     if(data.missing.length) warnings.push('__RECIPIENT__ 未登録 '+data.missing.join(', '))
     byId('callStatus').textContent=warnings.join(' ／ ')||'全チーム確認　'+clock.format(new Date())
+    callsCovered=snapshot.teams.some(team=>!data.failed.includes(team)&&!data.missing.includes(team))
+    callsFailed=false
     callsLoaded=true
     callPartial=warnings.length>0
     const retained=calls.filter(item=>data.failed.includes(item.team))
@@ -1026,11 +1055,14 @@ async function readCalls(){
     showCalls()
     showFlow()
   }catch{
+    callsCovered=false
+    callsFailed=true
     callPartial=true
     showDecisions()
+    showFlow()
     if(!callsLoaded) byId('actionStatus').textContent='直接の依頼を取得できません。会話の推定のみ表示します。'
     byId('badge').textContent='⚠ __RECIPIENT__ 宛ての確認に失敗'
-    byId('callStatus').textContent='取得済みの情報を表示しています。'
+    byId('callStatus').textContent=callsLoaded?'取得失敗。前回分を表示しています。':'取得できません。'
   }finally{reading=false}
 }
 async function refresh(){
@@ -1044,6 +1076,7 @@ async function refresh(){
     readCalls()
     if(snapshot) loadSky()
   }catch{
+    invalidateRoutes()
     if(snapshot) byId('team').value=snapshot.team
     byId('state').textContent='更新できません'
     byId('state').className='warn'
