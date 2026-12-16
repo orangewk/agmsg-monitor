@@ -146,6 +146,12 @@ summary:focus-visible,button:focus-visible{outline:2px solid #98eeda}
 .refs:not(:empty){margin:6px 0}
 .refs a,.refs b{color:#a3d7ff;overflow-wrap:anywhere}
 .refs a{padding:8px 0}
+.chatLink.workLink{display:block;margin:0;padding:6px 0;white-space:normal;color:inherit;font-weight:inherit;border:none;background:none}
+.workLink .jump{display:flex;min-height:44px;align-items:center;color:#82efd4;font-weight:600}
+.workLink.claude .jump{color:#ffbf94}
+.workLink[aria-disabled] .jump{font-size:0}
+.workLink[aria-disabled] .jump::after{content:'会話の接続先を更新 ↻';font-size:14px}
+#history .chatLink{min-width:0;white-space:normal;padding:0 3px;margin:0;font-size:13px}
 </style>
 <main>
 <header><strong><span>↗</span> agmsg</strong><small>配信モニター</small>
@@ -165,6 +171,7 @@ summary:focus-visible,button:focus-visible{outline:2px solid #98eeda}
 </div>
 <section id="actions">
 <div class="row"><h2>あなたが動かせる仕事</h2><small class="push" id="actionCount">確認中</small></div>
+<small>依頼の本文をタップすると、現在の担当者の会話が開きます。</small>
 <div id="actionList"></div>
 <small id="actionStatus"></small>
 <details id="actionLog" hidden><summary>入力後の動き · 直近24時間</summary>
@@ -500,6 +507,18 @@ function chatFor(team,name){
   const matches=snapshot?.daemon?.seats.filter(s=>s.team===team&&s.name===name&&s.chat)||[]
   return matches.length===1?matches[0]:null
 }
+function workLink(seat,...content){
+  if(!seat?.chat){
+    const info=el('div','')
+    info.append(...content,el('small','会話の接続先を特定できません'))
+    return info
+  }
+  const link=chatLink(seat)
+  link.classList.add('workLink')
+  link.removeAttribute('aria-label')
+  link.replaceChildren(...content,el('span',seat.label+' で会話を開く ↗','jump'))
+  return link
+}
 function flagRow(f){
   const article=el('article','','flagRow')
   const label={unread:'未読 '+f.count+' 通',mutual:'双方に未読 · 相互待ちの可能性',reply:'返信待ちの可能性',repeat:'同じ内容を3回送信'}[f.kind]
@@ -639,9 +658,16 @@ function historyList(){
   byId('summary').textContent=events?'直近の送信から '+events.length+' 件':'履歴を取得できません'
   const list=byId('history')
   list.replaceChildren()
+  function participant(name){
+    const target=chatFor(snapshot.team,name)
+    if(!target) return el('span',name,'name')
+    const link=chatLink(target)
+    link.textContent=name+' ↗'
+    return link
+  }
   for(const event of events||[]){
     const row=el('div','','flow item')
-    row.append(el('time',timestamp(event.at)),el('span',event.from,'name'),el('span','→','good'),el('span',event.to,'name'))
+    row.append(el('time',timestamp(event.at)),participant(event.from),el('span','→','good'),participant(event.to))
     list.append(row)
   }
 }
@@ -841,6 +867,7 @@ function render(data){
   showLoops(service)
   showChats(service)
   showDecisions()
+  renderCallRows()
   const live=service?.text.startsWith('agmsgd is running')
   byId('state').textContent=live?'●  agmsgd 稼働中':'●  agmsgd 状態要確認'
   byId('state').className=live?'good':'warn'
@@ -949,9 +976,7 @@ function showDecisions(){
     const card=el('article','','item')
     const head=el('div','','row')
     head.append(el('b','推定 · '+item.reason,'warn'),el('small',duration(now-item.at)+'前','push'))
-    const foot=el('div','','row')
-    foot.append(el('span',identity(item.seat)),item.seat.chat?chatLink(item.seat):el('small','会話リンクなし','push'))
-    card.append(head,pullLinks(item.refs),foot)
+    card.append(workLink(item.seat,head,el('small',identity(item.seat))),pullLinks(item.refs))
     box.append(card)
   }
   const total=requests.length+inferred.length
@@ -967,8 +992,8 @@ function showDecisions(){
   log.hidden=!recent.length
   byId('actionHistory').replaceChildren(...recent.sort((a,b)=>b.action-a.action).map(item=>{
     const card=el('article','','item')
-    card.append(el('b',identity(item.seat)+' · '+item.reason),
-      el('small',timestamp(item.at)+' に確認 → '+duration(item.reply-item.at)+'後に入力 → '+duration(item.action-item.reply)+'後にツール呼び出し'),
+    card.append(workLink(item.seat,el('b',identity(item.seat)+' · '+item.reason),
+      el('small',timestamp(item.at)+' に確認 → '+duration(item.reply-item.at)+'後に入力 → '+duration(item.action-item.reply)+'後にツール呼び出し')),
       pullLinks(item.refs))
     return card
   }))
@@ -979,9 +1004,9 @@ function callRow(item){
   const kind=item.body.match(/^【(異常|承認|判断|質問|相談|依頼|確認|完了)】/)?.[1]||'連絡'
   const elapsed=duration(Date.now()-date(item.at))
   const age=elapsed==='不明'?'時刻不明':elapsed+'前'
-  article.append(el('b',(decisionTag.test(item.body)?'依頼 · ':'')+kind+'　'+item.from,kind==='異常'?'urgent':''),
+  article.append(workLink(chatFor(item.team,item.from),el('b',(decisionTag.test(item.body)?'依頼 · ':'')+kind+'　'+item.from,kind==='異常'?'urgent':''),
     el('small',item.team+'　'+timestamp(item.at)+'　'+age),
-    el('div',item.body.replace(/^【(異常|承認|判断|質問|相談|依頼|確認|完了)】/,'').trim()||kind,'message'))
+    el('div',item.body.replace(/^【(異常|承認|判断|質問|相談|依頼|確認|完了)】/,'').trim()||kind,'message')))
   if(decisionTag.test(item.body)){
     article.append(pullLinks(item.body.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*\b|\bPR\s*#\d+/gi)??[]))
   }
@@ -1004,14 +1029,14 @@ function callRow(item){
   }
   const controls=el('div','','row')
   controls.append(action)
-  const current=chatFor(item.team,item.from)
-  if(current&&!item.done){
-    controls.append(el('small','現在の担当者'),chatLink(current))
-  }
-  if(!current&&!item.done) controls.append(el('small','会話リンクなし'))
   article.append(controls)
   if(!item.done&&decisionTag.test(item.body)) article.append(el('small','承認や返信は会話から。「対応済み」は記録のみ。'))
   return article
+}
+function renderCallRows(pending=openCalls().filter(c=>!decisionTag.test(c.body)),done=calls.filter(c=>c.done)){
+  byId('waiting').replaceChildren(...pending.map(callRow))
+  byId('archiveCount').textContent='対応済み '+done.length+'件'
+  byId('archive').replaceChildren(...done.map(callRow))
 }
 let priorCalls=''
 function showCalls(){
@@ -1026,9 +1051,7 @@ function showCalls(){
   byId('calls').classList.toggle('active',pending.length>0)
   byId('badge').textContent='__RECIPIENT__ 宛ての他の連絡 '+pending.length+' 件'+(urgent?'　異常 '+urgent+' 件':'')+(reports?'　完了報告 '+reports+' 件':'')+(callPartial?' · 一部未確認':'')
   document.title=(pending.length?'('+pending.length+') ':'')+'agmsg · 配信モニター'
-  byId('waiting').replaceChildren(...pending.map(callRow))
-  byId('archiveCount').textContent='対応済み '+done.length+'件'
-  byId('archive').replaceChildren(...done.map(callRow))
+  renderCallRows(pending,done)
   if(!snapshot) return
   if(wide) drawSky()
   else historyList()
