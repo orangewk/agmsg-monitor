@@ -174,6 +174,11 @@ summary:focus-visible,button:focus-visible{outline:2px solid #98eeda}
 <small>依頼の本文をタップすると、現在の担当者の会話が開きます。</small>
 <div id="actionList"></div>
 <small id="actionStatus"></small>
+<div id="blocks"></div>
+<details id="progress" hidden><summary id="progressTitle"></summary>
+<small>会話とローカルの統合履歴から推定しました。手動の「対応済み」とは別に表示します。</small>
+<div id="progressList"></div></details>
+<details><summary id="coverageTitle">観測範囲</summary><small id="coverage"></small></details>
 <details id="actionLog" hidden><summary>入力後の動き · 直近24時間</summary>
 <small>会話ごとに直近の1件を表示。入力の内容や作業の完了は判定しません。</small>
 <div id="actionHistory"></div></details>
@@ -184,7 +189,7 @@ summary:focus-visible,button:focus-visible{outline:2px solid #98eeda}
 <div id="waiting"></div>
 <details><summary id="archiveCount">対応済み</summary><div id="archive"></div></details>
 <small>「対応済み」はこの地図に記録されます。承認や返信は呼び出し元で行ってください。</small>
-<small>判断待ちは __RECIPIENT__ 宛ての未対応のうち、【承認】【判断】【質問】【相談】で始まる連絡です。会話リンクは現在の担当者を示します。</small>
+<small>判断待ちは __RECIPIENT__ 宛ての未対応のうち、【承認】【判断】【質問】【相談】【依頼】【確認】で始まる連絡や、末尾が質問の連絡です。会話リンクは現在の担当者を示します。</small>
 </details>
 <div id="content" hidden>
 <details id="flow">
@@ -192,14 +197,14 @@ summary:focus-visible,button:focus-visible{outline:2px solid #98eeda}
 <div id="flowList"></div>
 <details id="extraFlags" hidden><summary id="extraTitle"></summary><div id="moreFlags"></div></details>
 <small id="flowStatus" role="status"></small>
-<small>未読は宛先ごとにまとめ、最も古い未読が15分以上なら表示します。双方に未読がある場合は1組にまとめます。返信待ちは直近100通・24時間以内の依頼や質問に15分以上、相手から連絡がない場合です。別の場所での返信は分かりません。</small>
+<small>未読は宛先ごとにまとめ、最も古い未読が15分以上なら表示します。双方に未読がある場合は1組にまとめます。返信待ちは直近100通以内の依頼や質問に15分以上、相手から連絡がない場合です。別の場所での返信は分かりません。</small>
 </details>
 <details id="loops">
 <summary id="loopTitle">空振りループを確認中</summary>
 <div id="loopList"></div>
 <div id="repeatList"></div>
 <small id="coverage"></small>
-<small>空振りは直近24時間・各会話の末尾8 MiBで、通知後の受信箱が3回連続で空だった場合です。同文の反復は15分以内に同じ相手へ同じ内容を3回送った場合です。</small>
+<small>空振りは直近24時間・各会話の読み取り範囲で、通知後の受信箱が3回連続で空だった場合です。同文の反復は15分以内に同じ相手へ同じ内容を3回送った場合です。</small>
 </details>
 <details id="auto">
 <summary id="autoTitle">通知の自動集約を確認中</summary>
@@ -532,6 +537,7 @@ function flagRow(f){
   row.append(el('b',label,'warn'),el('small',age,'push'))
   article.append(row,el('div',(f.sources?.join('、')||f.from)+(f.kind==='mutual'?' ↔ ':' → ')+f.to,'name'))
   const actions=el('div','','row')
+  if(f.active) article.append(el('small','未読の後に送信あり。対応状況は未確認です。'))
   const name=f.kind==='repeat'?f.from:f.to
   const detail=el('button',teamLabel(f.team)+' ↗')
   detail.setAttribute('aria-label',teamLabel(f.team)+' の地図で '+name+' を表示')
@@ -566,13 +572,15 @@ function showFlow(){
     if(flag.kind!=='unread'){waits.push(flag);continue}
     const key=JSON.stringify([flag.team,flag.to])
     const group=recipients.get(key)
-    if(group){group.sources.push(flag.from);group.count+=flag.count}
+    if(group){group.active||=flag.active;group.sources.push(flag.from);group.count+=flag.count}
     else{
       const entry={...flag,sources:[flag.from]}
       recipients.set(key,entry)
       waits.push(entry)
     }
   }
+  const active=waits.filter(f=>f.kind==='unread'&&f.active)
+  const stalled=waits.length-active.length
   const repeats=flags.filter(f=>f.kind==='repeat')
   const key=JSON.stringify(waits.map(f=>[f.team,f.kind,f.from,f.to,f.at]))
   if(key!==flowKey) byId('flow').open=waits.length>0
@@ -580,14 +588,15 @@ function showFlow(){
   byId('flow').classList.toggle('active',!!waits.length)
   const unread=groups.some(g=>Number.isFinite(g.unread))?groups.reduce((n,g)=>n+(g.unread||0),0):'—'
   const mark=flowError||failed.length?'*':''
-  byId('stuck').textContent=flowData?(waits.length||unread!=='—'?waits.length:'—')+mark:flowError?'—':'…'
-  byId('flowTitle').textContent=flowData?'詰まり候補 '+(waits.length||unread!=='—'?waits.length:'—')+' 件　未読 '+unread+' 通'+(mark?' · 一部未確認':''):flowError?'詰まりの取得に失敗':'全チームの未読と返信を確認中…'
+  byId('stuck').textContent=flowData?(stalled||unread!=='—'?stalled:'—')+mark:flowError?'—':'…'
+  byId('flowTitle').textContent=flowData?'詰まり候補 '+(stalled||unread!=='—'?stalled:'—')+' 件'+(active.length?' · 送信あり '+active.length+' 人':'')+'　未読 '+unread+' 通'+(mark?' · 一部未確認':''):flowError?'詰まりの取得に失敗':'全チームの未読と返信を確認中…'
+  waits.sort((a,b)=>Number(!!a.active)-Number(!!b.active))
   byId('flowList').replaceChildren(...waits.slice(0,3).map(flagRow))
   byId('extraFlags').hidden=waits.length<=3
   byId('extraTitle').textContent='残り '+Math.max(0,waits.length-3)+' 件を表示'
   byId('moreFlags').replaceChildren(...waits.slice(3).map(flagRow))
   byId('repeatList').replaceChildren(...repeats.map(flagRow))
-  byId('flowStatus').textContent=flowError?'取得失敗。前回分があれば表示しています。':!flowData?'':clock.format(flowData.at)+' 確認'+(failed.length?'　未確認 '+failed.map(teamLabel).join('、'):'　全チーム確認済み')
+  byId('flowStatus').textContent=flowError?'取得失敗。前回分があれば表示しています。':!flowData?'':clock.format(flowData.at)+' 確認'+(failed.length?'　未確認 '+failed.map(teamLabel).join('、'):'　agmsgの集計完了')
   const incomplete=snapshot?.daemon?.seats.some(s=>'inboxScan' in s&&(!s.inboxScan||s.inboxScan.partial))
   byId('atAGlance').textContent=[callPartial?'__RECIPIENT__ 宛て':'',flowError?'詰まり':flowData&&failed.length?failed.map(teamLabel).join('、'):'',incomplete||!snapshot?.daemon?'空振り':''].filter(Boolean).join('・').replace(/^(.+)$/,'* 一部未確認　$1')
   return repeats
@@ -964,12 +973,15 @@ function showDecisions(){
   const seats=snapshot?.daemon?.seats.filter(s=>s.label==='Codex'||s.label==='Claude Code')||[]
   const visible=seats.filter(s=>s.inboxScan?.decisions)
   const partial=visible.some(s=>s.inboxScan.partial)||visible.length<seats.length||!seats.length
-  const requests=openCalls().filter(c=>decisionTag.test(c.body)).sort((a,b)=>date(a.at)-date(b.at))
-  const inferred=[],recent=[],seen=new Set()
+  const progressed=openCalls().filter(c=>decisionTag.test(c.body)&&c.evidence)
+  const requests=openCalls().filter(c=>decisionTag.test(c.body)&&!c.evidence).sort((a,b)=>date(a.at)-date(b.at))
+  const inferred=[],recent=[],blocked=[],integrated=[],seen=new Set()
   for(const seat of visible){
     if(seat.chat && seen.has(seat.chat)) continue
     if(seat.chat) seen.add(seat.chat)
-    const {pending,last}=seat.inboxScan.decisions
+    const {pending,last,responding}=seat.inboxScan.decisions
+    if(responding) blocked.push({seat,...responding,reason:'入力あり · 結果未確認',at:responding.reply})
+    for(const b of seat.inboxScan.decisions.blocks||[]) (b.integrated?integrated:blocked).push({seat,...b})
     if(pending) inferred.push({seat,...pending})
     if(last) recent.push({seat,...last})
   }
@@ -983,13 +995,31 @@ function showDecisions(){
     card.append(workLink(item.seat,head,el('small',identity(item.seat))),pullLinks(item.refs))
     box.append(card)
   }
+  const blockCard=b=>{
+    const card=el('article','','item')
+    card.append(workLink(b.seat,el('b',b.integrated?'統合を確認 · '+identity(b.seat):b.reason+' · '+identity(b.seat),b.integrated?'':'warn'),
+      el('small',b.integrated?timestamp(b.integrated)+'　ローカルの origin/dev':duration(now-b.at)+'前の報告'+(b.integrated===null?' · 統合履歴の取得失敗':''))),pullLinks(b.refs))
+    return card
+  }
+  byId('blocks').replaceChildren(...(blocked.length?[el('h3','保留・経過確認 '+blocked.length+' 件'),...blocked.sort((a,b)=>a.at-b.at).map(blockCard)]:[]))
+  const count=progressed.length+integrated.length
+  byId('progress').hidden=!count
+  byId('progressTitle').textContent='進展の記録 '+count+' 件 · 要確認'
+  byId('progressList').replaceChildren(...progressed.map(callRow),...integrated.map(blockCard))
+  const missing=seats.filter(s=>!s.inboxScan?.decisions).map(identity)
+  const partialSeats=visible.filter(s=>s.inboxScan.partial).map(identity)
+  const unseen=snapshot?.daemon?.unseen
+  const limited=visible.filter(s=>s.inboxScan.limited).length
+  byId('coverageTitle').textContent='登録 '+seats.length+' · 読取 '+(visible.length-partialSeats.length)+' · 一部 '+partialSeats.length+' · 取得不可 '+missing.length+' · 対象外のCodex '+(unseen??'—')
+  byId('coverage').textContent=(missing.length?'取得不可　'+missing.join('、')+'。':'')+(partialSeats.length?'一部のみ　'+partialSeats.join('、')+'。':'')+
+    '直近24時間に更新された未アーカイブのCodexアプリ・CLI会話のうち、現在の通知先で確認できない件数を対象外としています。未登録のClaude会話と別掲示板は集計外です。各チームの交信は直近100通。会話の冒頭を含まないもの '+limited+' 件。'
   const total=requests.length+inferred.length
   const explicit=callsLoaded&&(callsCovered||requests.length)?requests.length:'—'
   const estimated=visible.length&&(!visible.every(s=>s.inboxScan.partial)||inferred.length)?inferred.length:'—'
   const mark=partial||callPartial||!callsLoaded?'*':''
   byId('decisions').textContent=explicit+'/'+estimated+mark
   byId('actionCount').textContent='依頼 '+explicit+' · 推定 '+estimated
-  byId('actionStatus').textContent='会話 '+visible.length+'/'+seats.length+' 件を確認'+(partial?'（一部未確認）':'')+
+  byId('actionStatus').textContent='会話 '+visible.length+'/'+seats.length+' 件を取得'+(partial?'（一部未確認）':'')+
     (callsFailed?' · 直接の依頼を取得できません'+(callsLoaded?'（前回分）':''):!callsLoaded?' · 直接の依頼を確認中':callPartial?' · 直接の依頼に未確認あり':'')+
     (total?(requests.length&&inferred.length?'。同じ案件が両方に出ることがあります。':'。'):'。'+(mark?'確認できた範囲で候補なし。':'候補なし。'))
   const log=byId('actionLog')
@@ -1011,6 +1041,10 @@ function callRow(item){
   article.append(workLink(chatFor(item.team,item.from),el('b',(decisionTag.test(item.body)?'依頼 · ':'')+kind+'　'+item.from,kind==='異常'?'urgent':''),
     el('small',teamLabel(item.team)+'　'+timestamp(item.at)+'　'+age),
     el('div',item.body.replace(/^【(異常|承認|判断|質問|相談|依頼|確認|完了)】/,'').trim()||kind,'message')))
+  if(item.evidence&&!item.done){
+    const e=item.evidence
+    article.append(el('small',timestamp(e.reply)+' 入力 → '+timestamp(e.action)+' 操作 → '+timestamp(e.at)+' 関連する完了報告'+(e.integrated?' → '+timestamp(e.integrated)+' 統合を確認':e.integrated===null?' · 統合履歴の取得失敗':'')),pullLinks(e.refs))
+  }
   if(decisionTag.test(item.body)){
     article.append(pullLinks(item.body.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*\b|\bPR\s*#\d+/gi)??[]))
   }
@@ -1034,7 +1068,7 @@ function callRow(item){
   const controls=el('div','','row')
   controls.append(action)
   article.append(controls)
-  if(!item.done&&decisionTag.test(item.body)) article.append(el('small','承認や返信は会話から。「対応済み」は記録のみ。'))
+  if(!item.done&&!item.evidence&&decisionTag.test(item.body)) article.append(el('small','承認や返信は会話から。「対応済み」は記録のみ。'))
   return article
 }
 function renderCallRows(pending=openCalls().filter(c=>!decisionTag.test(c.body)),done=calls.filter(c=>c.done)){

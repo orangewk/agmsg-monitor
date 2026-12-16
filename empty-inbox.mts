@@ -8,8 +8,8 @@ const notice = /^\[agmsg:([a-zA-Z0-9-]{1,80})\] New messages are waiting\. Check
 const day = 86400000
 const limit = 8 * 1024 * 1024
 type Check = {at:number, empty:boolean}
-type Scan = {checks:Check[], partial:boolean, decisions?:Decisions}
-const cache = new Map<string,{version:string,scan:Scan}>()
+type Scan = {limited?:boolean,checks:Check[], partial:boolean, decisions?:Decisions}
+const cache = new Map<string,{version:string,scan:Scan,tracker:ReturnType<typeof decisionTracker>,offset:number,ino:number}>()
 
 function outputText(value:unknown):string {
   if (Array.isArray(value)) return value.map(item=>outputText(item?.text)).join('\n')
@@ -26,7 +26,7 @@ function outputText(value:unknown):string {
 
 // Only match a real notification, a check for this seat, and its own tool result.
 // A batch of nudges followed by a single check supplies just one observation.
-export function scanRecords(lines:string[], team:string, name:string):Scan {
+export function scanRecords(lines:string[], team:string, name:string,tracker=decisionTracker(),start=0):Scan {
   const checks:Check[]=[]
   const seen=new Set<string>()
   const calls=new Map<string,number>()
@@ -64,14 +64,15 @@ export function scanRecords(lines:string[], team:string, name:string):Scan {
       waiting=false
     } else if (waiting) reset(at)
   }
-  const tracker=decisionTracker()
+  let track=false
   function input(text:string,at:number,human:boolean){
     prompt(text,at)
     const automatic=!human || !text.trim() || /^(?:<|\[agmsg:|Another Claude session|# AGENTS\.md|This session is being continued)/i.test(text.trim())
-    tracker.observe(automatic?'automatic':'input',at)
+    if(track) tracker.observe(automatic?'automatic':'input',at,text)
   }
   let parsed=false
-  for (const line of lines) {
+  for (const [index,line] of lines.entries()) {
+    track=index>=start
     if (!line || !/^\{/.test(line)) continue
     let x
     try {x=JSON.parse(line)} catch {partial=true;reset(0);continue}
@@ -81,9 +82,9 @@ export function scanRecords(lines:string[], team:string, name:string):Scan {
       parsed=true
       const p=x.payload
       if (p.type==='message' && p.role==='user') input(outputText(p.content),at,true)
-      if (p.type==='message' && p.role==='assistant' && (!p.phase||p.phase==='final_answer'))
+      if (track && p.type==='message' && p.role==='assistant' && (!p.phase||p.phase==='final_answer'))
         tracker.observe('assistant',at,outputText(p.content))
-      if (p.type==='custom_tool_call'||p.type==='function_call') tracker.observe('tool',at)
+      if (track&&(p.type==='custom_tool_call'||p.type==='function_call')) tracker.observe('tool',at)
       if (p.type==='custom_tool_call') command(p.call_id,p.input)
       if (p.type==='function_call') {
         try {command(p.call_id,JSON.parse(p.arguments).cmd)} catch { /* other tool */ }
@@ -94,8 +95,8 @@ export function scanRecords(lines:string[], team:string, name:string):Scan {
       const content=x.message.content
       if (typeof content==='string' && x.type==='user') input(content,at,x.turnOrigin==='human'&&!x.isMeta)
       if (x.type==='assistant' && Array.isArray(content)){
-        if(content.some(part=>part?.type==='tool_use')) tracker.observe('tool',at)
-        else if(content.some(part=>part?.type==='text')) tracker.observe('assistant',at,outputText(content))
+        if(track&&content.some(part=>part?.type==='tool_use')) tracker.observe('tool',at)
+        else if(track&&content.some(part=>part?.type==='text')) tracker.observe('assistant',at,outputText(content))
       }
       if (!Array.isArray(content)) continue
       if(x.type==='user'){
@@ -121,7 +122,7 @@ export function summarize(scan:Scan,now=Date.now()) {
     last=check.at
     if (++count>=3) alert={count,start,last}
   }
-  return {partial:scan.partial,decisions:recentDecisions(scan.decisions,now),alert:alert&&{...alert,latest:count>=3}}
+  return {partial:scan.partial,limited:scan.limited,decisions:recentDecisions(scan.decisions,now),alert:alert&&{...alert,latest:count>=3}}
 }
 
 export function codexFile(id:string) {
@@ -141,19 +142,28 @@ export function codexFile(id:string) {
 export async function inspectInbox(file:string|undefined,team:string,name:string) {
   if (!file) return null
   try {
-    const {size,mtimeMs}=await stat(file)
-    const key=JSON.stringify([file,team,name]),version=size+':'+mtimeMs
+    const {size,mtimeMs,ino}=await stat(file)
+    const key=JSON.stringify([file,team,name]),version=ino+':'+size+':'+mtimeMs
     const old=cache.get(key)
     if (old?.version===version) return summarize(old.scan)
     const handle=await open(file,'r')
     try {
-      const buf=Buffer.alloc(Math.min(size,limit))
-      const {bytesRead}=await handle.read(buf,0,buf.length,size-buf.length)
-      const lines=buf.toString('utf8',0,bytesRead).split('\n')
-      if (size>limit) lines.shift()
-      const scan=scanRecords(lines,team,name)
+      // Replay a bounded tail after restart, then retain decisions across appends.
+      const resume=old&&old.ino===ino&&old.offset<size&&size-old.offset<=4*limit?old:undefined
+      const from=Math.max(0,Math.min(resume?.offset??0,size-limit),size-4*limit)
+      const buf=Buffer.alloc(size-from)
+      const {bytesRead}=await handle.read(buf,0,buf.length,from)
+      if(bytesRead!==buf.length) return null
+      const end=buf.lastIndexOf(10)+1
+      const begin=from?buf.indexOf(10)+1:0
+      const cut=Math.max(begin,(resume?.offset??0)-from)
+      const previous=buf.toString('utf8',begin,cut).split('\n')
+      const tracker=resume?.tracker??decisionTracker()
+      const scan=scanRecords(previous.concat(buf.toString('utf8',cut,end).split('\n')),team,name,tracker,previous.length)
+      scan.limited=resume?.scan.limited??(from>0)
+      if(end<buf.length) scan.partial=true
       if (cache.size>=64) cache.clear()
-      cache.set(key,{version,scan})
+      cache.set(key,{version,scan,tracker,offset:from+end,ino})
       return summarize(scan)
     } finally {await handle.close()}
   } catch {return null}

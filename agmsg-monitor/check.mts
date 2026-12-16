@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { findFlags } from './flow.mts'
 
-type Flag = { kind: string, from: string, to: string, at: string, count: number }
+type Flag = { kind: string, from: string, to: string, at: string, count: number, active?:boolean }
 type Group = { team: string, messages: unknown[] | null, members: unknown[] | null, unread: number | null, flags: Flag[] }
 
 export function summary(data: { at: number, groups: Group[] }, team?: string) {
@@ -16,8 +16,8 @@ export function summary(data: { at: number, groups: Group[] }, team?: string) {
       const missing = (['members', 'messages', 'unread'] as const).filter(key => g[key] == null)
       return missing.length ? [{team: g.team, missing}] : []
     }),
-    candidates: groups.flatMap(g => g.flags.map(({kind, from, to, at, count}) =>
-      ({team: g.team, kind, from, to, at, count})))
+    candidates: groups.flatMap(g => g.flags.map(({kind, from, to, at, count,active}) =>
+      ({team: g.team, kind, from, to, at, count,...(active===true?{active:true}:{})})))
   }
 }
 

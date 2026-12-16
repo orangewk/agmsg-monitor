@@ -53,13 +53,19 @@ With Tailscale connected on both devices, visit `http://100.64.0.10:19580/` on y
 
 ## What the dashboard counts
 
-The top panel (あなたが動かせる仕事) combines explicit requests with possible decisions inferred from the latest assistant messages. The screenshots predate this panel. It checks up to 8 MiB per conversation over the last 24 hours. Requests and estimates have separate counts. One task can appear twice. A dash means unavailable and an asterisk indicates partial coverage. Conversation links expire 30 seconds after the destination check or on refresh failure. Full GitHub pull request URLs become links. Bare PR numbers stay plain text.
+The top panel (あなたが動かせる仕事) combines explicit requests with possible decisions inferred from the latest assistant messages. The screenshots predate this panel. It tracks the latest inferred request per conversation without a 24-hour expiry. The initial scan reads up to 32 MiB per transcript and then follows appends. Older requests outside this window can be lost after restart, rotation or a large append.
+
+Progress candidates require a matching question within ten minutes of the direct request, a likely affirmative reply, a tool call within ten minutes and a related completion report. Manual marks stay unchanged. Holds and external waits appear separately. Coverage lists missing seats and counts recent Codex desktop and CLI conversations outside the registered destinations. Check a separate message bus with `--bus`.
+
+Optional local setting `"projects": {"example/demo": "C:/dev/demo"}` enables matching full GitHub PR links to merge and squash subjects in the last 1,500 commits on local `origin/dev` when the HTTPS origin matches. The monitor never fetches.
+
+Requests and estimates have separate counts. One task can appear twice. A dash means unavailable and an asterisk indicates partial coverage. Conversation links expire 30 seconds after the destination check or on refresh failure. Full GitHub pull request URLs become links. Bare PR numbers stay plain text.
 
 The activity section (入力後の動き) shows the most recent observed sequence per conversation, from a possible decision request to an input and then to a tool call within ten minutes. Check the conversation and PR to verify who responded, what they approved and whether the work succeeded. The heuristic can miss or misclassify requests.
 
 - **Decisions** are open messages to the human recipient starting with 【承認】, 【判断】, 【質問】, 【相談】, 【依頼】 or 【確認】. Questions ending in ? or ？ also count unless prefixed with 【完了】, 【報告】 or 【異常】.
-- **Delays** include unread messages at least 15 minutes old and requests or questions with no message in the opposite direction for at least 15 minutes. Reply and repetition checks cover the most recent 100 messages per team within 24 hours.
-- **Empty inbox loops** appear after three consecutive empty inbox checks following notifications. The monitor examines the last 8 MiB of each current Codex or Claude Code transcript within a 24-hour window. Some logs and formats may be unavailable.
+- **Delays** include unread messages at least 15 minutes old and requests or questions with no message in the opposite direction for at least 15 minutes. Both checks cover the latest 100 messages per team. Only repeats expire after 24 hours. Recipients who sent a message after the oldest unread item are shown separately.
+- **Empty inbox loops** appear after three consecutive empty inbox checks following notifications. The monitor examines the available portion of each current Codex or Claude Code transcript within a 24-hour window. Some logs and formats may be unavailable.
 - **Batched notifications** require the optional `agmsg-v1.9.5-inbox-guard.patch` for agmsgd. Apply it separately to group additional notifications for up to three minutes while an earlier one remains unread. The count starts when the daemon starts.
 
 ## Data and privacy

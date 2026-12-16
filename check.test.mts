@@ -45,3 +45,10 @@ test('a cloned bus gives reply candidates and marks unread as unknown', t => {
     incomplete:[{team:'home', missing:['members', 'unread']}],
     candidates:[{team:'home', kind:'reply', from:'a', to:'b', at:'2026-01-01T00:00:00Z', count:1}]})
 })
+
+test('outbound activity is retained without message content',()=>{
+ const active={...flag,kind:'unread',active:true,body:'private'}
+ const result=summary({at:0,groups:[{...data.groups[0],flags:[active]}]})
+ assert.equal(result.candidates[0].active,true)
+ assert.ok(!JSON.stringify(result).includes('private'))
+})

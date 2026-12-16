@@ -49,6 +49,24 @@ test('mobile requests, undo, status failures and layout',async()=>{
  await p.locator('#archive button').click()
  await p.locator('#actionList button').waitFor()
  assert.equal(await p.locator('#decisions').textContent(),'1/1')
+ await p.evaluate(()=>{
+   calls[0].evidence={at:Date.now(),reply:Date.now()-8000,action:Date.now()-7000,refs:['PR #25']}
+   snapshot.daemon.seats[0].inboxScan.decisions.blocks=[
+    {reason:'マージ保留',refs:['PR #42'],at:Date.now()-90000000},
+    {reason:'マージ保留',refs:['PR #21'],at:Date.now()-90000000,integrated:Date.now()}]
+   snapshot.daemon.unseen=3
+   snapshot.daemon.seats.push({name:'partial',team:'orchard',label:'Codex',inboxScan:{partial:true,decisions:{}}},{name:'offline',team:'orchard',label:'Claude Code'})
+   showCalls()
+ })
+ assert.equal(await p.locator('#decisions').textContent(),'0/1*')
+ assert.match(await p.locator('#coverageTitle').textContent(),/登録 3 · 読取 1 · 一部 1 · 取得不可 1 · 対象外のCodex 3/)
+ assert.match(await p.locator('#blocks').innerText(),/マージ保留/)
+ assert.doesNotMatch(await p.locator('#blocks').innerText(),/#21/)
+ await p.locator('#progressTitle').tap()
+ assert.match(await p.locator('#progressList').innerText(),/関連する完了報告/)
+ assert.match(await p.locator('#progressList').innerText(),/統合を確認/)
+ assert.equal(await p.locator('#progressList .chatLink').count(),2)
+ assert(await p.evaluate(()=>document.documentElement.scrollWidth<=390))
  assert.deepEqual(errors,[])
  data['/calls'].items=['【依頼】調査','【確認】進行','どうしますか？','【報告】完了？'].map((body,i)=>({...data['/calls'].items[0],key:'demo'+i,body}))
  seat.label='Claude Code'

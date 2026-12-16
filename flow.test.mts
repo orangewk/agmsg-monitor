@@ -18,7 +18,7 @@ test('mutual unread is one pair',()=>{
 test('reply, reports, and people on another route',()=>{
   const reverse=msg(7,'回答','b','a')
   assert.deepEqual(findFlags([reverse,msg(20)],[],now),[])
-  assert.deepEqual(findFlags([msg(20,'【報告】完了'),msg(1500),msg(33,'?','a','operator')],[],now),[])
+  assert.deepEqual(findFlags([msg(20,'【報告】完了'),msg(33,'?','a','operator')],[],now),[])
   assert.equal(findFlags([msg(20),msg(2,'OK','b','c')],[],now)[0].kind,'reply')
 })
 test('three messages in one direction, never return their text',()=>{
@@ -34,4 +34,10 @@ test('a fresh unread follow-up must not hide an older unanswered request',()=>{
   assert.deepEqual(findFlags(messages,[messages[1]],now).map(f=>f.kind),['reply'])
   assert.deepEqual(findFlags(messages,messages,now).map(f=>f.kind),['unread'])
   assert.deepEqual(findFlags([...messages,msg(-1,'回答','b','a')],[],now).map(f=>f.kind),['reply'])
+})
+
+test('later outbound activity is not proof of either a stalled worker or completion',()=>{
+ const m=msg(2900),later=msg(1,'別件','b','c')
+ assert.equal(findFlags([m,later],[m],now)[0].active,true)
+ assert.equal(findFlags([m,later],[],now)[0].kind,'reply')
 })

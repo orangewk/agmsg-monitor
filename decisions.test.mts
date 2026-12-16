@@ -6,14 +6,14 @@ const now=Date.now()
 const line=(ms:number,data:object)=>JSON.stringify({timestamp:new Date(now+ms),...data})
 const codex=(ms:number,role:string,text:string)=>line(ms,{type:'response_item',payload:{type:'message',role,content:[{text}]}})
 const ask=codex(-40000,'assistant','Private https://github.com/example/demo/pull/42?secret=hide をマージしてよいですか？')
-const user=codex(-10000,'user','secret approval')
+const user=codex(-10000,'user','はい、進めてください secret')
 const tool=line(-3000,{type:'response_item',payload:{type:'function_call',arguments:'{}'}})
 const read=(...lines:string[])=>summarize(scanRecords(lines,'test','demo'),now).decisions
-test('Codex question exposes only metadata and expires',()=>{
+test('Codex question exposes only metadata across days',()=>{
   assert.deepEqual(read(ask).pending,{reason:'マージの判断',at:now-40000,refs:['https://github.com/example/demo/pull/42']})
-  assert.equal(read(codex(-86400000,'assistant','マージしてよいですか？')).pending,undefined)
+  assert.ok(read(codex(-86400000,'assistant','マージしてよいですか？')).pending)
   assert.equal(read(ask,codex(-5,'assistant','マージ済みです。')).pending,undefined)
-  assert.equal(read(ask,tool).pending,undefined)
+  assert.ok(read(ask,tool).pending)
 })
 test('time to input and next tool are separate observations',()=>{
   assert.equal(read(ask,user).pending,undefined)
@@ -61,4 +61,65 @@ test('do not attribute an unrelated tool after ten minutes or an automated wait'
   assert.equal(state.last,undefined)
   for(const text of ['マージはCIの完了を待ちます。','マージ済みです。詳細 https://example.org/path?q=1'])
     assert.equal(read(codex(-5,'assistant',text)).pending,undefined)
+})
+
+test('a follow-up question or unrelated operation does not answer the request',()=>{
+ const follow=codex(-20000,'user','どうやって起動したの？')
+ assert.ok(read(ask,follow,tool,codex(-1,'assistant','端末からです。')).pending)
+ assert.ok(read(ask,codex(-12000,'user','別件です'),tool).pending)
+ assert.ok(read(ask,tool).pending)
+})
+test('runner and budget waits survive a day',()=>{
+ for(const text of ['ランナーのモデル指定だけ待っています。','予算の回答待ちです。','2件が裁定待ちです。'])
+   assert.ok(read(codex(-172800000,'assistant',text)).pending,text)
+})
+test('a review hold is separate from a human decision and follows the PR',()=>{
+ const hold=codex(-50000,'assistant','PR #42はレビューで一旦マージ保留です。')
+ assert.equal(read(hold).blocks[0].reason,'マージ保留')
+ assert.equal(read(hold,codex(-2000,'assistant','PR #8 をマージしました。')).blocks.length,1)
+ assert.equal(read(hold,codex(-2000,'assistant','PR #42 をマージしました。')).blocks.length,0)
+ for(const [text,reason] of [['CIの完了待ちです。','外部処理待ち'],['別担当の原稿待ちです。','他担当待ち']])
+   assert.equal(read(codex(-50000,'assistant',text)).blocks[0].reason,reason)
+})
+test('match an explicit request to the same work after a reply and tool, not another topic',async()=>{
+ const {callEvidence}=await import('./decisions.mts')
+ const request='【判断】見出しを横書きに変更してよいですか？'
+ const answer=codex(-30000,'assistant','この横書き案で進めていいですか？')
+ const done=codex(-1000,'assistant','横書き案を採用し、PR #42 に反映しました。')
+ const match=(...lines:string[])=>callEvidence(scanRecords(lines,'test','demo').decisions,now-40000,request)
+ assert.equal(match(answer,codex(-10000,'user','いいです'),tool,done)?.at,now-1000)
+ assert.equal(match(answer,tool,done),undefined)
+ assert.equal(match(answer,user,tool,codex(-1000,'assistant','別件の表紙を反映しました。')),undefined)
+ assert.equal(match(answer,user,tool,codex(-1000,'assistant','横書き案はまだ反映していません。')),undefined)
+})
+
+test('reports quoting holds, historical lists and negative waits are not new work',()=>{
+ for(const text of ['| sample | マージ保留 |','> PR #9はマージ保留です。','完了・レビュー待ち・停止理由を表示する機能です。','裁定待ちはありません。']){
+   const d=read(codex(-500,'assistant',text))
+   assert.deepEqual(d.blocks,[])
+   assert.equal(d.pending,undefined)
+ }
+})
+test('a merge subject must identify the integrated PR',async()=>{
+ const {mergedPulls}=await import('./tracking.mts')
+ const m=mergedPulls('123 Merge pull request #3 from example/topic\n456 fix: display (#4)\n789 see #5')
+ assert.deepEqual([...m],[['3',123000],['4',456000]])
+})
+test('two decisions approved through annotations before merge',async()=>{
+ const {callEvidence}=await import('./decisions.mts')
+ const events=[codex(-36000,'assistant','北港と西港の2件が裁定待ちです。'),
+ codex(-15000,'user','# Response annotations:\n<response-annotations>[{"annotation":"両方お願いします"}]</response-annotations>'),tool,
+ codex(-1000,'assistant','両案とも採用し、北港と西港を実装・マージしました。PR #7')]
+ const state=scanRecords(events,'test','demo').decisions
+ assert.equal(callEvidence(state,now-40000,'【判断】北港と西港の選択')?.refs[0],'PR #7')
+ assert.equal(callEvidence(state,now-40000,'【判断】PR #8 北港と西港の選択'),undefined)
+ assert.ok(!JSON.stringify(state).includes('北港'))
+})
+
+test('appended records retain the original decision beyond the inbox window',async()=>{
+ const {decisionTracker}=await import('./decisions.mts')
+ const tracker=decisionTracker()
+ scanRecords([codex(-180000000,'assistant','予算の回答待ちです。')],'test','demo',tracker)
+ const next=scanRecords([ask,codex(-10,'user','いくらかかる？')],'test','demo',tracker,1)
+ assert.equal(summarize(next,now).decisions.pending?.reason,'予算の確認')
 })

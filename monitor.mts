@@ -7,6 +7,8 @@ import { readdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { codexFile, inspectInbox } from './empty-inbox.mts'
+import { unseenThreads,integration } from './tracking.mts'
+import { callEvidence, type Decisions } from './decisions.mts'
 import { findFlags } from './agmsg-monitor/flow.mts'
 
 const host = '127.0.0.1'
@@ -74,6 +76,12 @@ async function claudeLinks() {
   return links
 }
 
+let latestSeats:{checkedAt:number,seats:{team:string,name:string,inboxScan?:{decisions:Decisions}|null}[]}|undefined
+function evidenceFor(call:Call){
+  if(!latestSeats||Date.now()-latestSeats.checkedAt>30000) return
+  const matches=latestSeats.seats.filter(s=>s.team===call.team&&s.name===call.from&&s.inboxScan)
+  if(matches.length===1) return callEvidence(matches[0].inboxScan?.decisions,Date.parse(call.at),call.body)
+}
 async function status() {
   const checkedAt=Date.now()
   const data = JSON.parse(await run('agmsg daemon status --json'))
@@ -111,10 +119,18 @@ async function status() {
       seats.push({ ...dest, label, state: seat.state, reason: seat.reason, chat, inboxScan, inboxGuard })
     }
   }
+  for(const seat of seats){
+    const decisions=seat.inboxScan?.decisions
+    if(!decisions) continue
+    decisions.blocks=await Promise.all(decisions.blocks.map(async b=>({...b,
+      integrated:b.reason==='マージ保留'?await integration(b.refs,b.at,settings.projects):undefined})))
+  }
+  const unseen=unseenThreads(seats.map(s=>s.chat))
+  if(!latestSeats||latestSeats.checkedAt<checkedAt) latestSeats={checkedAt,seats}
   if (data.install_verify_warning) warnings.push('インストール状態に警告があります')
   if (data.poll_timeout) warnings.push('状態取得のタイムアウトを検出')
   return {
-    checkedAt, text: data.text, seats, warnings,
+    checkedAt, unseen, text: data.text, seats, warnings,
     expired: data.codex_expired?.map((item: {seat: string, created_at: string}) =>
       ({ ...destination(item.seat), at: item.created_at })) ?? null,
     pending: data.codex_pending?.map((item: {seat: string, created_at: string}) =>
@@ -334,7 +350,11 @@ const handle: RequestListener = async (req, res) => {
     if (req.url === '/calls') {
       scanning ??= scanCalls().finally(() => { scanning = undefined })
       const result = await scanning
-      const items = result.items.map(item => ({...item, done: answered.has(item.key)}))
+      const items = await Promise.all(result.items.map(async item=>{
+        const evidence=evidenceFor(item)
+        const integrated=evidence?await integration(evidence.refs,Date.parse(item.at),settings.projects):undefined
+        return {...item,done:answered.has(item.key),evidence:evidence&&{...evidence,integrated}}
+      }))
       res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({...result,items}))
       return
     }

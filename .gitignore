@@ -31,3 +31,5 @@
 !docs/windows-latency.md
 !MonitorTray.cs
 !Install-Tray.ps1
+
+!tracking.mts
