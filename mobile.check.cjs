@@ -11,12 +11,15 @@ test('mobile requests, undo, status failures and layout',async()=>{
  const at=Date.now(),team='orchard',url='https://github.com/example/demo/pull/42'
  const g={at,team,members:[{name:'mika',types:['Codex']}],messages:[],flags:[],unread:0}
  const seat={name:'mika',team,label:'Codex',chat:'codex://threads/00000000-0000-0000-0000-000000000000',state:'addressable',inboxScan:{decisions:{pending:{reason:'マージの判断',at:at-600000,refs:[url]},last:{reason:'配備・公開の判断',at:at-1600000,reply:at-700000,action:at-693000,refs:['PR #4']}}}}
- const data={'/snapshot':{...g,teams:[team],serverAt:at,daemon:{checkedAt:at,text:'agmsgd is running',seats:[seat],warnings:[],pending:[],expired:[]}},'/flow':{at,groups:[g]},'/calls':{items:[{key:'test',team,from:'mika',at:new Date(at-300000).toISOString(),body:'【承認】PR #25 を公開してよいですか？'}],failed:[],missing:[]}}
+ const data={'/snapshot':{...g,teams:[team],teamLabels:{orchard:'Orchard・共通連絡'},serverAt:at,daemon:{checkedAt:at,text:'agmsgd is running',seats:[seat],warnings:[],pending:[],expired:[]}},'/flow':{at,groups:[g]},'/calls':{items:[{key:'test',team,from:'mika',at:new Date(at-300000).toISOString(),body:'【承認】PR #25 を公開してよいですか？'}],failed:[],missing:[]}}
  await p.route('**/*',r=>{let path=new URL(r.request().url()).pathname
  return path==='/'?r.fulfill({contentType:'text/html; charset=utf-8',body:fs.readFileSync('index.html','utf8').replaceAll('__RECIPIENT__','operator')}):path.startsWith('/calls/')?r.fulfill({status:204}):data[path]?r.fulfill({json:data[path]}):r.abort()})
  await p.goto('https://demo.invalid/')
  p.setDefaultTimeout(3000)
  await p.locator('#actionList button').waitFor()
+ assert.equal(await p.locator('#team option[value="orchard"]').textContent(),'Orchard・共通連絡')
+ assert.equal(await p.locator('#detailTab').textContent(),'Orchard・共通連絡 の地図')
+ assert.match(await p.locator('#actionList').innerText(),/Orchard・共通連絡/)
  assert.equal(await p.locator('#decisions').textContent(),'1/1')
  assert.equal(await p.locator('#actionList .chatLink').count(),2)
  assert.equal(await p.locator('#actionList a[href] .message').count(),1)

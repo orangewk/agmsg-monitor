@@ -269,9 +269,13 @@ function el(tag,text,style=''){
   node.className=style
   return node
 }
+function teamLabel(team){
+  const label=snapshot?.teamLabels?.[team]
+  return typeof label==='string'&&label.trim()?label.trim():team
+}
 function options(id,values,selected){
   const control=byId(id)
-  control.replaceChildren(...values.map(value=>new Option(value||'全員',value)))
+  control.replaceChildren(...values.map(value=>new Option(id==='team'?teamLabel(value):value||'全員',value)))
   if(values.includes(selected)) control.value=selected
 }
 let snapshot
@@ -484,7 +488,7 @@ function chatLink(seat){
   if(currentSeat(seat)) link.href=seat.chat
   else link.setAttribute('aria-disabled','true')
   link.rel='noreferrer noopener'
-  link.setAttribute('aria-label',seat.team+' の '+seat.name+' の会話を '+seat.label+' で開く')
+  link.setAttribute('aria-label',teamLabel(seat.team)+' の '+seat.name+' の会話を '+seat.label+' で開く')
   link.onclick=event=>{
     if(!currentSeat(seat)||!link.hasAttribute("href")){
       event.preventDefault()
@@ -529,8 +533,8 @@ function flagRow(f){
   article.append(row,el('div',(f.sources?.join('、')||f.from)+(f.kind==='mutual'?' ↔ ':' → ')+f.to,'name'))
   const actions=el('div','','row')
   const name=f.kind==='repeat'?f.from:f.to
-  const detail=el('button',f.team+' ↗')
-  detail.setAttribute('aria-label',f.team+' の地図で '+name+' を表示')
+  const detail=el('button',teamLabel(f.team)+' ↗')
+  detail.setAttribute('aria-label',teamLabel(f.team)+' の地図で '+name+' を表示')
   detail.onclick=async()=>{
     await enterTeam(f.team)
     if(!wide&&snapshot.team===f.team){
@@ -583,9 +587,9 @@ function showFlow(){
   byId('extraTitle').textContent='残り '+Math.max(0,waits.length-3)+' 件を表示'
   byId('moreFlags').replaceChildren(...waits.slice(3).map(flagRow))
   byId('repeatList').replaceChildren(...repeats.map(flagRow))
-  byId('flowStatus').textContent=flowError?'取得失敗。前回分があれば表示しています。':!flowData?'':clock.format(flowData.at)+' 確認'+(failed.length?'　未確認 '+failed.join('、'):'　全チーム確認済み')
+  byId('flowStatus').textContent=flowError?'取得失敗。前回分があれば表示しています。':!flowData?'':clock.format(flowData.at)+' 確認'+(failed.length?'　未確認 '+failed.map(teamLabel).join('、'):'　全チーム確認済み')
   const incomplete=snapshot?.daemon?.seats.some(s=>'inboxScan' in s&&(!s.inboxScan||s.inboxScan.partial))
-  byId('atAGlance').textContent=[callPartial?'__RECIPIENT__ 宛て':'',flowError?'詰まり':flowData&&failed.length?failed.join('、'):'',incomplete||!snapshot?.daemon?'空振り':''].filter(Boolean).join('・').replace(/^(.+)$/,'* 一部未確認　$1')
+  byId('atAGlance').textContent=[callPartial?'__RECIPIENT__ 宛て':'',flowError?'詰まり':flowData&&failed.length?failed.map(teamLabel).join('、'):'',incomplete||!snapshot?.daemon?'空振り':''].filter(Boolean).join('・').replace(/^(.+)$/,'* 一部未確認　$1')
   return repeats
 }
 function showLoops(service){
@@ -602,7 +606,7 @@ function showLoops(service){
   guardList.replaceChildren(el('small',status,running?'good':'warn'))
   for(const s of guards.filter(s=>s.inboxGuard.count)){
     const g=s.inboxGuard
-    guardList.append(el('small',s.team+' / '+s.name+'　'+g.count+' 回 · '+day.format(g.last)+' '+clock.format(g.last)+(g.holding?' · 集約中':'')))
+    guardList.append(el('small',teamLabel(s.team)+' / '+s.name+'　'+g.count+' 回 · '+day.format(g.last)+' '+clock.format(g.last)+(g.holding?' · 集約中':'')))
   }
   guardList.append(el('small','前回分が未読の間は追加通知をまとめます。既読後または最長3分後に、残っている新着だけを通知します。'))
   const hits=seats.filter(s=>s.inboxScan?.alert).sort((a,b)=>b.inboxScan.alert.last-a.inboxScan.alert.last)
@@ -625,7 +629,7 @@ function showLoops(service){
     const row=el('div','','row')
     row.append(el('span',seat.name,'name'),el('b',count+' 回連続'))
     if(seat.chat) row.append(chatLink(seat))
-    item.append(row,el('small',seat.team+' · '+(latest?'直近の確認で検出':'過去の検出')))
+    item.append(row,el('small',teamLabel(seat.team)+' · '+(latest?'直近の確認で検出':'過去の検出')))
     item.append(el('small',day.format(start)+' '+clock.format(start)+' 〜 '+(day.format(start)===day.format(last)?'':day.format(last)+' ')+clock.format(last)))
     return item
   }))
@@ -636,7 +640,7 @@ function showChats(service){
   byId('chatList').replaceChildren(...seats.map(seat=>{
     const row=el('div','','row item')
     const info=el('div','')
-    info.append(el('div',seat.name,'name'),el('small',seat.team))
+    info.append(el('div',seat.name,'name'),el('small',teamLabel(seat.team)))
     row.append(info,chatLink(seat))
     return row
   }))
@@ -702,7 +706,7 @@ function drawSky(){
     const recent=data?.messages?.filter(m=>data.at-date(m.at)>=0&&data.at-date(m.at)<3600000)
     const x=single?180:90+180*(index%2)
     const y=single?116:79+184*Math.floor(index/2)
-    const group=svg(sky,'g',{role:'button',tabindex:0,'aria-label':team,transform:'translate('+x+' '+y+')'})
+    const group=svg(sky,'g',{role:'button',tabindex:0,'aria-label':teamLabel(team),transform:'translate('+x+' '+y+')'})
     svg(group,'rect',{x:-86,y:-68,width:172,height:176,fill:'transparent'})
     const radius=single?70:44
     const hue=['#66ead4','#9ab8ff','#ffc28c','#d9a7ff'][index%4]
@@ -738,7 +742,7 @@ function drawSky(){
       svg(point,'title',{}).textContent=person.name
     })
     const label=svg(group,'text',{y:radius+32,'font-size':15,'font-weight':700})
-    label.textContent=team
+    label.textContent=teamLabel(team)
     if(label.getComputedTextLength()>164){
       label.setAttribute('textLength',164)
       label.setAttribute('lengthAdjust','spacingAndGlyphs')
@@ -796,7 +800,7 @@ async function enterTeam(team,x=.5,y=.5){
   try{
     const cached=summaries.get(team)
     const data=cached&&Date.now()-cached.at<=15000?
-      {...cached,daemon:snapshot.validUntil>Date.now()?snapshot.daemon:null,validUntil:snapshot.validUntil,teams:snapshot.teams}:
+      {...cached,daemon:snapshot.validUntil>Date.now()?snapshot.daemon:null,validUntil:snapshot.validUntil,teams:snapshot.teams,teamLabels:snapshot.teamLabels}:
       await requestTeam(team)
     if(data.team!==team) throw Error()
     setView(false)
@@ -858,7 +862,7 @@ function render(data){
   if(data.validUntil) routeTimer=setTimeout(invalidateRoutes,Math.max(0,data.validUntil-Date.now()))
   const {daemon,validUntil,...feed}=data
   summaries.set(data.team,feed)
-  byId('detailTab').textContent=data.team+' の地図'
+  byId('detailTab').textContent=teamLabel(data.team)+' の地図'
   byId('content').hidden=false
   options('team',['',...data.teams],wide?'':data.team)
   byId('team').options[0].text='全社'
@@ -969,7 +973,7 @@ function showDecisions(){
     if(pending) inferred.push({seat,...pending})
     if(last) recent.push({seat,...last})
   }
-  const identity=s=>s.team+' / '+s.name
+  const identity=s=>teamLabel(s.team)+' / '+s.name
   const box=byId('actionList')
   box.replaceChildren(...requests.map(callRow))
   for(const item of inferred.sort((a,b)=>a.at-b.at)){
@@ -1005,7 +1009,7 @@ function callRow(item){
   const elapsed=duration(Date.now()-date(item.at))
   const age=elapsed==='不明'?'時刻不明':elapsed+'前'
   article.append(workLink(chatFor(item.team,item.from),el('b',(decisionTag.test(item.body)?'依頼 · ':'')+kind+'　'+item.from,kind==='異常'?'urgent':''),
-    el('small',item.team+'　'+timestamp(item.at)+'　'+age),
+    el('small',teamLabel(item.team)+'　'+timestamp(item.at)+'　'+age),
     el('div',item.body.replace(/^【(異常|承認|判断|質問|相談|依頼|確認|完了)】/,'').trim()||kind,'message')))
   if(decisionTag.test(item.body)){
     article.append(pullLinks(item.body.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*\b|\bPR\s*#\d+/gi)??[]))
@@ -1066,8 +1070,8 @@ async function readCalls(){
     const data=await result.json()
     if(start!==revision) return
     const warnings=[]
-    if(data.failed.length) warnings.push('取得失敗（前回分を保持） '+data.failed.join(', '))
-    if(data.missing.length) warnings.push('__RECIPIENT__ 未登録 '+data.missing.join(', '))
+    if(data.failed.length) warnings.push('取得失敗（前回分を保持） '+data.failed.map(teamLabel).join(', '))
+    if(data.missing.length) warnings.push('__RECIPIENT__ 未登録 '+data.missing.map(teamLabel).join(', '))
     byId('callStatus').textContent=warnings.join(' ／ ')||'全チーム確認　'+clock.format(new Date())
     callsCovered=snapshot.teams.some(team=>!data.failed.includes(team)&&!data.missing.includes(team))
     callsFailed=false
