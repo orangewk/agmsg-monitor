@@ -1,7 +1,7 @@
 // Run with node --test addon.check.cjs (Playwright and Chrome).
 const {chromium}=require('playwright'),assert=require('node:assert/strict'),test=require('node:test')
 const fs=require('node:fs'),path=require('node:path')
-test('official kit in a sandboxed pane: messages, status, locale, routing, older host',async()=>{
+test('official kit in a sandboxed pane: messages, status, locale, routing, older host',async suite=>{
  const browser=await chromium.launch({channel:'chrome'})
  try{
   const p=await browser.newPage({viewport:{width:390,height:844}})
@@ -39,6 +39,7 @@ test('official kit in a sandboxed pane: messages, status, locale, routing, older
   assert.equal(await q('map').locator('g[role=button]').count(),3)
   assert.equal(await q('map').locator('title').count(),2)
   await q('feed').locator('summary').first().click()
+  await q('feed').locator('details[open]').waitFor()
   assert.equal(await q('feed').locator('img').count(),0)
   await send({type:'status',name:'Kai',state:'working',at:Date.now()})
   await send({type:'message',message:msg('3','Aya','Kai','Yes')})
@@ -50,6 +51,51 @@ test('official kit in a sandboxed pane: messages, status, locale, routing, older
   await q('map').getByRole('button',{name:'Kai'}).click()
   assert.equal(await q('feed').locator('details').count(),2)
   await q('clear').click()
+  const receive=async m=>{
+    await send({type:'message',message:m})
+    await q('feed').locator('details[data-id="'+m.id+'"]').waitFor()
+  }
+  await suite.test('unrelated reply keeps the request visible',async()=>{
+    await receive(msg('4','Ren','Aya','Other project update'))
+    assert.match(await q('flags').innerText(),/返信あり・要確認/)
+    assert.match(await q('flags').innerText(),/Aya → Ren/)
+  })
+  await suite.test('live sender and recipient appear without status',async()=>{
+    await receive(msg('5','NewAgent','Ren','【判断】Proceed?'))
+    await receive(msg('6','NewAgent','NewPeer','Hello'))
+    for(const name of ['NewAgent','NewPeer']) assert.equal(await q('map').getByRole('button',{name}).count(),1)
+    assert.match(await q('flags').innerText(),/NewAgent → Ren/)
+  })
+  await suite.test('late delivery respects creation time and exact quoted requests',async()=>{
+    await receive(msg('7','Ren','Kai','> 【判断】Ship?\nYes',3))
+    await receive(msg('8','Kai','Ren','【判断】Ship?',30))
+    assert.doesNotMatch(await q('flags').innerText(),/Kai → Ren/)
+    assert.equal(await q('feed').locator('details').last().getAttribute('data-id'),'8')
+    await receive(msg('9','Kai','Ren','【判断】Start?',10))
+    assert.match(await q('flags').innerText(),/Kai → Ren/)
+    await receive(msg('10','Ren','Kai','> 【判断】Start?\nNo'))
+    assert.doesNotMatch(await q('flags').innerText(),/Kai → Ren/)
+  })
+  await suite.test('keyboard focus survives selection and status changes',async()=>{
+    const button=q('people').getByRole('button',{name:/Kai/})
+    await button.press('Enter')
+    const focused=locator=>locator.evaluate(e=>e===e.ownerDocument.activeElement)
+    assert(await focused(button))
+    const node=q('map').getByRole('button',{name:'Kai'})
+    await node.focus()
+    await send({type:'status',name:'Kai',state:'idle',at:Date.now()})
+    await q('people').getByText('待機').waitFor()
+    assert(await focused(node))
+    await receive(msg('11','Kai','Aya','long message\n'.repeat(50)))
+    const detail=q('feed').locator('details[data-id="11"]')
+    const summary=detail.locator('summary')
+    await summary.click()
+    await detail.locator('p').evaluate(e=>{e.scrollTop=60})
+    await send({type:'status',name:'Kai',state:'working',at:Date.now()})
+    await q('people').getByText('作業中').waitFor()
+    assert(await focused(summary))
+    assert.equal(await detail.locator('p').evaluate(e=>e.scrollTop),60)
+  })
   await send({type:'locale',locale:'en'})
   await q('recent').getByText('Latest messages').waitFor()
   await send({...init,status:false,members:Array.from({length:15},(_,i)=>({name:'Member-'+i,type:'codex'})),messages:[]})

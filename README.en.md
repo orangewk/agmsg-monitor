@@ -10,7 +10,7 @@ A Windows dashboard for [agmsg](https://github.com/fujibee/agmsg). Check which a
 2. Review the permission. Choose **＋ → Add-on pane → agmsg Monitor** and allow the pane to read the current team's messages.
 3. Select a name to focus on its routes. Choose **Show all** to reset. Thicker lines indicate more messages. Arrows point to recipients.
 
-The add-on needs only `messages:read`. It runs without Node.js or a separate server. It uses up to 500 recent messages from the current team. It highlights tagged requests to people, questions without a reply after 15 minutes and blocked agents in app panes. Any return message clears a request, so check the conversation for actual approval or completion. The map also works when agent status is unavailable.
+The add-on needs only `messages:read`. It runs without Node.js or a separate server. It uses up to 500 recent messages from the current team. It highlights tagged requests to people, questions without a reply after 15 minutes and blocked agents in app panes. To clear a tagged request to a person, the recipient can quote the entire request (prefix each line with `> `) and answer below it. Other replies leave the request visible for review. Check the conversation for actual approval. The map also works when agent status is unavailable.
 
 The Windows dashboard below provides cross-team monitoring, transcript analysis and phone access.
 
