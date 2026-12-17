@@ -55,11 +55,13 @@ test('mobile requests, undo, status failures and layout',async()=>{
     {reason:'マージ保留',refs:['PR #42'],at:Date.now()-90000000},
     {reason:'マージ保留',refs:['PR #21'],at:Date.now()-90000000,integrated:Date.now()}]
    snapshot.daemon.unseen=3
-   snapshot.daemon.seats.push({name:'partial',team:'orchard',label:'Codex',inboxScan:{partial:true,decisions:{}}},{name:'offline',team:'orchard',label:'Claude Code'})
+   snapshot.daemon.seats.push({name:'partial',team:'orchard',label:'Codex',inboxScan:{partial:true,decisions:{}}},{name:'offline',team:'orchard',label:'Claude Code',routeIssue:'pipe_missing'})
    showCalls()
  })
  assert.equal(await p.locator('#decisions').textContent(),'0/1*')
  assert.match(await p.locator('#coverageTitle').textContent(),/登録 3 · 読取 1 · 一部 1 · 取得不可 1 · 対象外のCodex 3/)
+ assert.match(await p.locator('#coverage').textContent(),/offline（通知先が消失）/)
+ assert.equal(await p.locator('#coverage').count(),1)
  assert.match(await p.locator('#blocks').innerText(),/マージ保留/)
  assert.doesNotMatch(await p.locator('#blocks').innerText(),/#21/)
  await p.locator('#progressTitle').tap()

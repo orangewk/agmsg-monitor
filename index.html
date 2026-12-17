@@ -203,7 +203,7 @@ summary:focus-visible,button:focus-visible{outline:2px solid #98eeda}
 <summary id="loopTitle">空振りループを確認中</summary>
 <div id="loopList"></div>
 <div id="repeatList"></div>
-<small id="coverage"></small>
+<small id="loopCoverage"></small>
 <small>空振りは直近24時間・各会話の読み取り範囲で、通知後の受信箱が3回連続で空だった場合です。同文の反復は15分以内に同じ相手へ同じ内容を3回送った場合です。</small>
 </details>
 <details id="auto">
@@ -597,7 +597,7 @@ function showFlow(){
   byId('moreFlags').replaceChildren(...waits.slice(3).map(flagRow))
   byId('repeatList').replaceChildren(...repeats.map(flagRow))
   byId('flowStatus').textContent=flowError?'取得失敗。前回分があれば表示しています。':!flowData?'':clock.format(flowData.at)+' 確認'+(failed.length?'　未確認 '+failed.map(teamLabel).join('、'):'　agmsgの集計完了')
-  const incomplete=snapshot?.daemon?.seats.some(s=>'inboxScan' in s&&(!s.inboxScan||s.inboxScan.partial))
+  const incomplete=snapshot?.daemon?.seats.some(s=>'inboxScan' in s&&(!s.inboxScan||s.inboxScan.partial||s.inboxScan.gaps))
   byId('atAGlance').textContent=[callPartial?'__RECIPIENT__ 宛て':'',flowError?'詰まり':flowData&&failed.length?failed.map(teamLabel).join('、'):'',incomplete||!snapshot?.daemon?'空振り':''].filter(Boolean).join('・').replace(/^(.+)$/,'* 一部未確認　$1')
   return repeats
 }
@@ -629,9 +629,13 @@ function showLoops(service){
   byId('loopTitle').textContent='空振りループ　'+(!service||!read?'判定不可':hits.length+' 件'+(hits.length?' 検出':''))
     +(read<seats.length?' · 未取得 '+(seats.length-read)+' 件':'')
     +' · 同文反復 '+(flowData?repeats.length+' 件':'未確認')
-  const uncertain=partial||read<seats.length||flowError||!flowData||flowData.groups.some(g=>!g.messages)
+  const gaps=seats.filter(s=>s.inboxScan?.gaps)
+  const pending=seats.filter(s=>s.inboxScan?.running)
+  const uncertain=gaps.length||partial||read<seats.length||flowError||!flowData||flowData.groups.some(g=>!g.messages)
   byId('issues').textContent=!read&&!flowData?'—':(hits.length+repeats.length)+(uncertain?'*':'')
-  byId('coverage').textContent='Codex / Claude Code　記録取得 '+read+' / '+seats.length+' 件'+(partial?'（一部判定できない記録あり '+partial+' 件）':'')
+  byId('loopCoverage').textContent='Codex / Claude Code　記録取得 '+read+' / '+seats.length+' 件'+(partial?'（一部判定できない記録あり '+partial+' 件）':'')
+  byId('loopCoverage').textContent+=(gaps.length?'。直近24時間の受信箱確認で結果不明　'+gaps.map(s=>s.name+' '+s.inboxScan.gaps+'件').join('、'):'')+
+    (pending.length?'。結果待ち　'+pending.map(s=>s.name).join('、'):'')
   byId('loopList').replaceChildren(...hits.map(seat=>{
     const {start,last,count,latest}=seat.inboxScan.alert
     const item=el('div','','item')
@@ -901,14 +905,14 @@ function render(data){
   for(const member of data.members||[]){
     if(!seats.some(s=>s.name===member.name)) entries.push({name:member.name,label:member.types.join(' / ')})
   }
-  byId('count').textContent=service?seats.filter(s=>s.state==='addressable').length+' 件が宛先解決済み':'取得不可'
+  byId('count').textContent=service?seats.filter(s=>s.state==='addressable'&&!s.routeIssue).length+' 件が宛先解決済み':'取得不可'
   for(const seat of entries){
     const row=el('div','','row item')
     const info=el('div','')
     info.append(el('div',seat.name,'name'),el('small',seat.label))
     const labels={addressable:'宛先解決済み',pending:'保留',unavailable:'利用不可',notified:'通知済み'}
-    const label=seat.label==='agmsg-app'?'人間用の宛先':labels[seat.state]||seat.state||(service?'配信先情報なし':'取得不可')
-    const tone=!seat.state?'muted':['addressable','notified'].includes(seat.state)?'good':'warn'
+    const label=routeReasons[seat.routeIssue]||(seat.label==='agmsg-app'?'人間用の宛先':labels[seat.state]||seat.state||(service?'配信先情報なし':'取得不可'))
+    const tone=seat.routeIssue?'warn':!seat.state?'muted':['addressable','notified'].includes(seat.state)?'good':'warn'
     row.append(info,el('span','● '+label,'push '+tone))
     if(seat.chat) row.append(chatLink(seat))
     if(seat.reason) row.append(el('small',seat.reason==='inbox_coalesced'?'前回の通知が未読のため追加通知を集約中':seat.reason))
@@ -968,6 +972,7 @@ function pullLinks(refs){
   }
   return row
 }
+const routeReasons={pipe_missing:'通知先が消失',ambiguous:'会話が複数一致',no_session:'稼働会話と一致せず',no_route:'通知先を確認できず',unverified:'通信先の照合不可',read_failed:'記録の読取失敗',no_transcript:'会話記録を特定できず'}
 function showDecisions(){
   const now=Date.now()
   const seats=snapshot?.daemon?.seats.filter(s=>s.label==='Codex'||s.label==='Claude Code')||[]
@@ -1006,7 +1011,7 @@ function showDecisions(){
   byId('progress').hidden=!count
   byId('progressTitle').textContent='進展の記録 '+count+' 件 · 要確認'
   byId('progressList').replaceChildren(...progressed.map(callRow),...integrated.map(blockCard))
-  const missing=seats.filter(s=>!s.inboxScan?.decisions).map(identity)
+  const missing=seats.filter(s=>!s.inboxScan?.decisions).map(s=>identity(s)+'（'+(routeReasons[s.routeIssue]||'原因未確認')+'）')
   const partialSeats=visible.filter(s=>s.inboxScan.partial).map(identity)
   const unseen=snapshot?.daemon?.unseen
   const limited=visible.filter(s=>s.inboxScan.limited).length

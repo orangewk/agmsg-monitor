@@ -65,6 +65,8 @@ The activity section (入力後の動き) shows the most recent observed sequenc
 
 - **Decisions** are open messages to the human recipient starting with 【承認】, 【判断】, 【質問】, 【相談】, 【依頼】 or 【確認】. Questions ending in ? or ？ also count unless prefixed with 【完了】, 【報告】 or 【異常】.
 - **Delays** include unread messages at least 15 minutes old and requests or questions with no message in the opposite direction for at least 15 minutes. Both checks cover the latest 100 messages per team. Only repeats expire after 24 hours. Recipients who sent a message after the oldest unread item are shown separately.
+- On Windows, Claude Code destinations are checked against live sessions and named pipes without sending a test message. A missing endpoint disables the conversation link. Confirm the registration in the original session.
+- The loop panel lists checks with unknown outcomes over the past 24 hours separately from transcript coverage. Background jobs count as empty only with a matching receipt. Updates read appended bytes, including any unfinished line from the previous read.
 - **Empty inbox loops** appear after three consecutive empty inbox checks following notifications. The monitor examines the available portion of each current Codex or Claude Code transcript within a 24-hour window. Some logs and formats may be unavailable.
 - **Batched notifications** require the optional `agmsg-v1.9.5-inbox-guard.patch` for agmsgd. Apply it separately to group additional notifications for up to three minutes while an earlier one remains unread. The count starts when the daemon starts.
 

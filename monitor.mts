@@ -86,6 +86,9 @@ async function status() {
   const checkedAt=Date.now()
   const data = JSON.parse(await run('agmsg daemon status --json'))
   const bridges = await claudeLinks()
+  // Enumerate pipe names without opening any endpoint or sending a probe.
+  const prefix='\\\\.\\pipe\\'
+  const pipes=process.platform==='win32'?await readdir(prefix).then(names=>new Set(names.map(n=>n.toLowerCase()))).catch(()=>null):null
   const seats = []
   const warnings = []
   for (const [key, label] of Object.entries({
@@ -97,6 +100,7 @@ async function status() {
     for (const seat of channel?.seats ?? []) {
       let chat: string | undefined
       let file: string | undefined
+      let routeIssue:string|undefined
       const dest=destination(seat.seat)
       if (data.text?.startsWith('agmsgd is running') &&
           channel.state === 'ok' && seat.state === 'addressable') {
@@ -107,16 +111,22 @@ async function status() {
         }
         if (key === 'claude_code_seats') {
           const bridge=bridges.get(seat.messaging_socket)
-          chat=bridge?.chat
-          file=bridge?.file
+          const socket=seat.messaging_socket
+          if(!socket) routeIssue='no_route'
+          else if(process.platform==='win32'&&(!pipes||!socket.startsWith(prefix))) routeIssue='unverified'
+          else if(pipes&&!pipes.has(socket.slice(prefix.length).toLowerCase())) routeIssue='pipe_missing'
+          else if(bridge===null) routeIssue='ambiguous'
+          else if(!bridge) routeIssue='no_session'
+          else {chat=bridge.chat;file=bridge.file}
         }
       }
       const inboxScan = key==='codex_seats'||key==='claude_code_seats'
         ? await inspectInbox(file,dest.team,dest.name) : undefined
+      if(inboxScan===null&&!routeIssue) routeIssue=file?'read_failed':seat.state==='addressable'?'no_transcript':'no_route'
       const guard=seat.inboxGuard
       const inboxGuard=Number.isSafeInteger(guard?.count)
         ? {count:guard.count, last:guard.last, holding:guard.holding===true} : undefined
-      seats.push({ ...dest, label, state: seat.state, reason: seat.reason, chat, inboxScan, inboxGuard })
+      seats.push({ ...dest, label, state: seat.state, reason: seat.reason, chat, routeIssue, inboxScan, inboxGuard })
     }
   }
   for(const seat of seats){

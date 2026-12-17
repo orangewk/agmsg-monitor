@@ -19,7 +19,7 @@ test('snapshot ages independently of feed and distinguishes a missing daemon',as
   t.mock.method(fsp,'readdir',async()=>[])
   t.mock.method(cp,'execFile',(_file,args,_opts,done)=>{
     const cmd=args[1]
-    if(cmd.includes('daemon status')) return done(failed?new Error('offline'):null,'{"text":"agmsgd is running"}')
+    if(cmd.includes('daemon status')) return done(failed?new Error('offline'):null,JSON.stringify({text:'agmsgd is running',claude_code_seats:{state:'ok',seats:[{seat:'["demo","old"]',state:'addressable',messaging_socket:'\\\\.\\pipe\\LOCAL\\cc-msg-old'}]}}))
     if(cmd.endsWith('get teams')) return done(null,'{"name":"demo"}\n{"name":"other"}')
     if(cmd.endsWith(' members')) {
       const names=cmd.includes(' demo ')?['a','b','c','d','e','f','g']:['x','y','z','u','v']
@@ -56,6 +56,8 @@ test('snapshot ages independently of feed and distinguishes a missing daemon',as
   assert.equal((await get(route)).status,404)
   assert.equal((await get(route,{...headers,'Sec-Fetch-Site':'cross-site'})).status,403)
   const first=JSON.parse((await get(route,headers)).body)
+  assert.equal(first.daemon.seats[0].routeIssue,'pipe_missing')
+  assert.equal(first.daemon.seats[0].chat,undefined)
   assert.ok(first.daemon.checkedAt<=first.serverAt)
   const cached=JSON.parse((await get(route,headers)).body)
   assert.equal(cached.daemon.checkedAt,first.daemon.checkedAt)
