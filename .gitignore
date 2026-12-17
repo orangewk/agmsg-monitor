@@ -45,3 +45,15 @@
 !build-addon.mjs
 !addon.check.cjs
 !agmsg-addon-check.cjs
+!bridge.mts
+!bridge.test.mts
+!overview.check.cjs
+!app-panes/overview/
+!app-panes/overview/addon.conf
+!app-panes/overview/web/
+!app-panes/overview/web/*.js
+!app-panes/overview/web/*.css
+!app-panes/overview/web/*.html
+!Install-Monitor.ps1
+!Install-Monitor.cmd
+!docs/permissions.md

@@ -10,9 +10,17 @@ A Windows dashboard for [agmsg](https://github.com/fujibee/agmsg). Check which a
 2. Review the permission. Choose **＋ → Add-on pane → agmsg Monitor** and allow the pane to read the current team's messages.
 3. Select a name to focus on its routes. Choose **Show all** to reset. Thicker lines indicate more messages. Arrows point to recipients.
 
-The add-on needs only `messages:read`. It runs without Node.js or a separate server. It uses up to 500 recent messages from the current team. It highlights tagged requests to people, questions without a reply after 15 minutes and blocked agents in app panes. To clear a tagged request to a person, the recipient can quote the entire request (prefix each line with `> `) and answer below it. Other replies leave the request visible for review. Check the conversation for actual approval. The map also works when agent status is unavailable.
+The map pane needs only `messages:read`. It runs without Node.js or a separate server. It uses up to 500 recent messages from the current team. It highlights tagged requests to people, questions without a reply after 15 minutes and blocked agents in app panes. To clear a tagged request to a person, the recipient can quote the entire request (prefix each line with `> `) and answer below it. Other replies leave the request visible for review. Check the conversation for actual approval. The map also works when agent status is unavailable.
 
 The Windows dashboard below provides cross-team monitoring, transcript analysis and phone access.
+
+## All teams on Windows
+
+1. Set up Git for Windows and join an agmsg team on Windows x64. Extract the [ZIP](https://github.com/orangewk/agmsg-monitor/archive/refs/heads/dev.zip), double-click `Install-Monitor.cmd` and enter your agmsg-app member name.
+2. At the bottom of the [PC dashboard](http://127.0.0.1:19580/), expand “agmsg Desktop と接続”, click “接続コードを発行”, then “コピー”.
+3. Install the add-on as above. Choose **+ → Add-on pane → agmsg Monitor · 全チーム / All teams** and paste the code within two minutes. Click **Connect**.
+
+The host lists permission to contact any site. The pane restricts itself to the PC's local summary endpoint. See the [permissions matrix](docs/permissions.md). The installer sets up the tray and login shortcut for this account and downloads a SHA-256 checked Node.js 24.24.0 runtime if Node.js 24.22.1 or later is missing. It looks for agmsg195 first, then agmsg under ~/.agents/skills. It leaves Tailscale unchanged. If running from source, update the checkout and restart the server instead of installing again.
 
 ## From a delayed reply to a merge instruction
 

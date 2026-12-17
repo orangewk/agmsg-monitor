@@ -254,9 +254,46 @@ summary:focus-visible,button:focus-visible{outline:2px solid #98eeda}
 </div>
 </div>
 </div>
-<footer>agmsg195 · このPCと iPhone　／　15秒ごとに更新　／　時刻は日本時間</footer>
+<details id="desktopLink" hidden><summary>agmsg Desktop と接続</summary>
+<p>「全チーム」ペインにチーム名と集計値を共有します。新しいコードを発行すると前の接続は切れます。</p>
+<div class="row"><button id="issueCode">接続コードを発行</button><button id="revokeCode">接続を解除</button>
+<input id="pairCode" readonly hidden aria-label="接続コード"><button id="copyCode" hidden>コピー</button></div>
+<small id="pairState" role="status"></small></details>
+<footer>agmsg · このPCと iPhone　／　15秒ごとに更新　／　時刻は日本時間</footer>
 </main>
 <script>
+if(location.origin==='http://127.0.0.1:19580'){
+  const get=id=>document.getElementById(id)
+  get('desktopLink').hidden=false
+  let timeout
+  const clear=()=>{
+    clearTimeout(timeout)
+    get('pairCode').value=''
+    get('copyCode').hidden=get('pairCode').hidden=true
+  }
+  async function change(op){
+    clear()
+    get('issueCode').disabled=get('revokeCode').disabled=true
+    try{
+      const r=await fetch('/bridge/'+op,{method:'POST',headers:{'X-Monitor':'1'},signal:AbortSignal.timeout(5000)})
+      if(!r.ok) throw Error()
+      if(op==='code'){
+        get('pairCode').value=(await r.json()).code
+        get('copyCode').hidden=get('pairCode').hidden=false
+        timeout=setTimeout(()=>{clear();get('pairState').textContent='コードの表示を終了しました。'},120000)
+      }
+      get('pairState').textContent=op==='code'?'2分以内に一度だけ使えます。接続は最長8時間です。':'接続を解除しました。'
+    }catch{get('pairState').textContent='操作を確認できません。再試行してください。'}
+    finally{get('issueCode').disabled=get('revokeCode').disabled=false}
+  }
+  get('issueCode').onclick=()=>change('code')
+  get('revokeCode').onclick=()=>change('revoke')
+  get('copyCode').onclick=async()=>{
+    try{await navigator.clipboard.writeText(get('pairCode').value);clear();get('pairState').textContent='コピーしました。全チームの接続欄に貼り付けてください。'}
+    catch{get('pairCode').select()}
+  }
+}
+
 const byId = id => document.getElementById(id)
 const clock = new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit',second:'2-digit'})
 const day = new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',month:'numeric',day:'numeric'})

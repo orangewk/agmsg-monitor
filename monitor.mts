@@ -1,3 +1,4 @@
+import {bridge} from './bridge.mts'
 import { isIPv4 } from 'node:net'
 import { createServer, type RequestListener } from 'node:http'
 import { execFile } from 'node:child_process'
@@ -22,7 +23,9 @@ if (tailHost!==undefined || phone!==undefined) {
 }
 const port = 19580
 const page = readFileSync(new URL('./index.html', import.meta.url),'utf8').replaceAll('__RECIPIENT__', recipient)
-const scripts = '~/.agents/skills/agmsg195/scripts/'
+const core=settings.core??(existsSync(join(homedir(),'.agents','skills','agmsg195','scripts','api.sh'))?'agmsg195':'agmsg')
+if(core!=='agmsg195'&&core!=='agmsg') throw Error('Unknown agmsg core')
+const scripts = '~/.agents/skills/'+core+'/scripts/'
 const bash = 'C:/Program Files/Git/bin/bash.exe'
 
 function run(command: string, args?: string[], timeout=15000): Promise<string> {
@@ -173,7 +176,7 @@ async function readBatches(team:string,names:string[]){
 }
 async function readBatch(team:string,names:string[]){
   const result = await run(`set -eo pipefail
-source ~/.agents/skills/agmsg195/scripts/lib/storage.sh
+source ${scripts}lib/storage.sh
 agmsg_storage_load
 team="$1"
 shift
@@ -308,11 +311,43 @@ function markCall(key: string, done: boolean) {
   else answered.delete(key)
   return true
 }
+async function refreshTeams(lastVisit:number){
+  if(lastVisit<nextList) return
+  teams=(await rows('')).map(row=>row.name).filter(name=>/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(name))
+  nextList=lastVisit+60000
+}
+function teamFlow(lastVisit:number){
+  const key=JSON.stringify(teams)
+  if(!overview||overview.key!==key||lastVisit-overview.at>=30000){
+    const result=allTeams(teams)
+    overview={key,at:Infinity,result}
+    result.then(()=>{if(overview?.result===result) overview.at=Date.now()},
+      ()=>{if(overview?.result===result) overview=undefined})
+  }
+  return overview.result
+}
+function calls(){
+  return scanning ??= scanCalls().finally(() => { scanning = undefined })
+}
+const decisionTag=/^\s*(?:【(判断|承認|質問|相談|依頼|確認)】|(?!【(?:完了|報告|異常)】)[\s\S]*[？?]\s*$)/
+const serveBridge=bridge()
+async function summary(){
+  const now=Date.now()
+  await refreshTeams(now)
+  const [flow,records]=await Promise.all([teamFlow(now),calls()])
+  return {at:flow.at,groups:flow.groups.map(g=>({
+    team:g.team,members:g.members?.length??null,messages:g.messages?.length??null,
+    unread:g.unread, flags:g.unread===null||g.messages===null?null:g.flags.length,
+    requests:records.failed.includes(g.team)?'failed':records.missing.includes(g.team)?'missing':
+      records.items.filter(c=>c.team===g.team&&!answered.has(c.key)&&!evidenceFor(c)&&decisionTag.test(c.body)).length
+  }))}
+}
 const handle: RequestListener = async (req, res) => {
   res.setHeader('Cache-Control', 'no-store')
   res.setHeader('Referrer-Policy', 'no-referrer')
   res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'")
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
+  if(req.url?.startsWith('/bridge/')) return serveBridge(req,res,summary)
   const local = req.socket.localAddress
   const remote = req.socket.remoteAddress
   const allowed = (local === host && remote === host) ||
@@ -341,25 +376,14 @@ const handle: RequestListener = async (req, res) => {
       res.writeHead(404).end()
       return
     }
-    if (lastVisit >= nextList) {
-      teams = (await rows('')).map(row => row.name).filter(name => /^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(name))
-      nextList = lastVisit + 60000
-    }
+    await refreshTeams(lastVisit)
     if (req.url === '/flow') {
-      const key=JSON.stringify(teams)
-      if(!overview||overview.key!==key||lastVisit-overview.at>=30000){
-        const result=allTeams(teams)
-        overview={key,at:Infinity,result}
-        result.then(()=>{if(overview?.result===result) overview.at=Date.now()},
-          ()=>{if(overview?.result===result) overview=undefined})
-      }
-      const result=await overview.result
+      const result=await teamFlow(lastVisit)
       res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(result))
       return
     }
     if (req.url === '/calls') {
-      scanning ??= scanCalls().finally(() => { scanning = undefined })
-      const result = await scanning
+      const result = await calls()
       const items = await Promise.all(result.items.map(async item=>{
         const evidence=evidenceFor(item)
         const integrated=evidence?await integration(evidence.refs,Date.parse(item.at),settings.projects):undefined

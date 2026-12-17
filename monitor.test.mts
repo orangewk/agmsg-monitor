@@ -66,6 +66,32 @@ test('snapshot ages independently of feed and distinguishes a missing daemon',as
   assert.equal(flow.groups[0].unread,7)
   assert.deepEqual(flow.groups[0].flags.map(f=>f.to).sort(),['a','b','c','d','e','f','g'])
   assert.equal(flow.groups[1].unread,null)
+  const post=async(path,headers)=>{
+    const r=await fetch('http://127.0.0.1:'+addr.port+path,{method:'POST',headers})
+    return r.status
+  }
+  assert.equal(await post('/bridge/code',headers),403)
+  const request=(path,method,h)=>new Promise((resolve,reject)=>{
+    const req=http.request({host:'127.0.0.1',port:addr.port,path,method,headers:{host:'127.0.0.1:19580',...h}},res=>{
+      let text=''
+      res.on('data',chunk=>text+=chunk)
+      res.on('end',()=>resolve({status:res.statusCode,value:text?JSON.parse(text):null}))
+    })
+    req.on('error',reject)
+    req.end()
+  })
+  const {value:{code}}=await request('/bridge/code','POST',{...headers,origin:'http://127.0.0.1:19580','sec-fetch-site':'same-origin'})
+  const auth=key=>({origin:'null','sec-fetch-site':'cross-site',authorization:'Bearer '+key})
+  const {value:{token}}=await request('/bridge/pair','POST',auth(code))
+  const summary=await request('/bridge/summary','GET',auth(token))
+  assert.equal(summary.status,200)
+  assert.deepEqual(summary.value.groups,[
+    {team:'demo',members:7,messages:0,unread:7,flags:7,requests:'missing'},
+    {team:'other',members:5,messages:0,unread:null,flags:null,requests:'missing'}
+  ])
+  for(const path of ['/flow','/calls','/snapshot?team=demo']){
+    assert.equal((await request(path,'GET',{...auth(token),...headers})).status,403)
+  }
   const detail=JSON.parse((await get('/snapshot?unread&team=demo',headers)).body)
   assert.equal(detail.recipients.filter(r=>r.count===1).length,7)
   assert.equal((await get('/snapshot?unread&team=other',headers)).status,503)
