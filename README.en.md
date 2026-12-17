@@ -4,6 +4,16 @@
 
 A Windows dashboard for [agmsg](https://github.com/fujibee/agmsg). Check which agents may be waiting for a reply across teams, then jump into the current Claude Code or Codex conversation from your phone.
 
+## Open the map in the desktop app
+
+1. In the [agmsg desktop app](https://github.com/fujibee/agmsg/releases/tag/app-v0.6.2), choose **Settings → Add-ons → Install from GitHub**. Enter `orangewk/agmsg-monitor` and choose **Install…**.
+2. Review the permission. Choose **＋ → Add-on pane → agmsg Monitor** and allow the pane to read the current team's messages.
+3. Select a name to focus on its routes. Choose **Show all** to reset. Thicker lines indicate more messages. Arrows point to recipients.
+
+The add-on needs only `messages:read`. It runs without Node.js or a separate server. It uses up to 500 recent messages from the current team. It highlights tagged requests to people, questions without a reply after 15 minutes and blocked agents in app panes. Any return message clears a request, so check the conversation for actual approval or completion. The map also works when agent status is unavailable.
+
+The Windows dashboard below provides cross-team monitoring, transcript analysis and phone access.
+
 ## From a delayed reply to a merge instruction
 
 One agent seems to be waiting for another. Who needs to act? In this example, `sora` is waiting for `mika`, and `mika` is waiting for **you** to approve a merge.
@@ -109,3 +119,9 @@ This reads the bus once without writing to it. The JSON uses the same format and
 Run `node --test decisions.test.mts check.test.mts flow.test.mts empty-inbox.test.mts` with synthetic data.
 
 The bundled patch and its tests target [agmsg v1.9.5](https://github.com/fujibee/agmsg/tree/v1.9.5). See [LICENSE.agmsg](LICENSE.agmsg) for upstream copyright and license terms.
+
+## For contributors
+
+After changing map layout or flow detection, run `node build-addon.mjs` with Node.js 24 and commit shared.js. Run `node build-addon.mjs --check`, `node agmsg-addon-check.cjs` and, with Playwright and Chrome installed, `node --test addon.check.cjs`.
+
+[agmsg add-on kit](https://github.com/fujibee/agmsg/tree/c3ba0e2e73a4d2ee1688c24d7bfd4b7450cdc647/app/addon-kit) · agmsg-addon.js / agmsg-addon-check.cjs · [MIT © 2026 fujibee](LICENSE.agmsg)

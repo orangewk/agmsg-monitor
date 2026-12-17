@@ -4,6 +4,16 @@
 
 Windows 上の [agmsg](https://github.com/fujibee/agmsg) を、PC とスマートフォンから確認するための非公式ダッシュボードです。最初の画面に全チームの判断待ち、未読、返信待ちの候補、通知の集約状況をまとめます。チームを選ぶとメンバー間の交信を地図で追えます。
 
+## デスクトップアプリで交信マップを見る
+
+1. [agmsg デスクトップアプリ](https://github.com/fujibee/agmsg/releases/tag/app-v0.6.2)の **Settings → Add-ons → Install from GitHub** で `orangewk/agmsg-monitor` を入力し、**Install…** を選びます。
+2. 権限を確認し、ペイン上部の **＋ → Add-on pane → agmsg Monitor** を選びます。初回に現在のチームのメッセージ読み取りを許可します。
+3. 地図の名前を押すと、その人の交信に絞れます。「全員」で戻ります。太い線ほど交信が多く、矢印は送信方向を示します。
+
+アドオン単体なら Node.js や常駐サーバーの準備は不要です。権限は `messages:read` だけです。現在のチームの直近500通までを使い、人宛てのタグ付き依頼、15分以上返信がない質問、アプリ内のエージェントが報告した停止状態を表示します。逆方向の連絡があれば依頼の表示を消すため、実際の承認や完了は会話で確認してください。状態を取得できない場合も地図を使えます。
+
+チーム横断の監視・会話ログの解析・iPhoneからの介入は、以下のWindows常駐版の機能です。
+
 ## iPhone から担当者にマージを指示する
 
 たとえば、外出先で「返信待ちの可能性」が 1 件。誰の返事が必要でしょうか。下の例では、`sora` が `mika` の返信を待つ一方で、`mika` はあなたに PR #42 のマージ許可を求めています。
@@ -115,3 +125,9 @@ node agmsg-monitor/check.mts --bus <掲示板のパス> [チーム名]
 `node --test decisions.test.mts check.test.mts flow.test.mts empty-inbox.test.mts` で合成データによる判定テストを実行します。
 
 同梱の差分とそのテストは [agmsg v1.9.5](https://github.com/fujibee/agmsg/tree/v1.9.5) 向けです。上流のコードの著作権表示と許諾条件は [LICENSE.agmsg](LICENSE.agmsg) にあります。
+
+## 開発者向け
+
+地図の配置や返信待ち判定を変更したら Node.js 24 で `node build-addon.mjs` を実行し、生成した shared.js もコミットします。検査は `node build-addon.mjs --check`、`node agmsg-addon-check.cjs`、Playwright と Chrome があれば `node --test addon.check.cjs` です。
+
+[agmsg add-on kit](https://github.com/fujibee/agmsg/tree/c3ba0e2e73a4d2ee1688c24d7bfd4b7450cdc647/app/addon-kit) · agmsg-addon.js / agmsg-addon-check.cjs · [MIT © 2026 fujibee](LICENSE.agmsg)

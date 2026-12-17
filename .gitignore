@@ -33,3 +33,15 @@
 !Install-Tray.ps1
 
 !tracking.mts
+
+!agmsg-plugin.conf
+!app-panes/
+!app-panes/monitor/
+!app-panes/monitor/addon.conf
+!app-panes/monitor/web/
+!app-panes/monitor/web/*.js
+!app-panes/monitor/web/*.css
+!app-panes/monitor/web/*.html
+!build-addon.mjs
+!addon.check.cjs
+!agmsg-addon-check.cjs
