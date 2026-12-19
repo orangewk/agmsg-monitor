@@ -56,4 +56,22 @@ test('paired overview uses real HTTP in an opaque sandbox and clears on revocati
  await f.locator('#refresh').click()
  await f.getByText(/期限切れ/).waitFor()
  assert.equal(await f.locator('article').count(),0)
+ await f.locator('#request').click()
+ await f.locator('#number').waitFor()
+ const tray=async(action,id)=>{
+   const headers={'X-Monitor-Tray':'1'}
+   if(id)headers.Authorization='Bearer '+id
+   const r=await fetch(api+'/bridge/'+action,{method:'POST',headers})
+   assert.ok(r.ok)
+   return r.status===204?null:r.json()
+ }
+ const entry=await tray('pending')
+ assert.equal(await f.locator('#number').innerText(),entry.number)
+ assert.equal(await f.locator('article').count(),0)
+ await tray('allow',entry.decision)
+ await f.getByText('orchard').waitFor()
+ assert.equal(await f.locator('#number').textContent(),'')
+ await post('revoke')
+ await f.locator('#refresh').click()
+ await f.getByText(/期限切れ/).waitFor()
 })

@@ -17,8 +17,10 @@ Windows 上の [agmsg](https://github.com/fujibee/agmsg) を、PC とスマー�
 ## Windowsで全チームをまとめて見る
 
 1. Windows x64 で Git for Windows と agmsg を用意し、チームに参加します。[配布用ZIP](https://github.com/orangewk/agmsg-monitor/archive/refs/heads/dev.zip)を展開し、フォルダ内の `Install-Monitor.cmd` をダブルクリックします。人宛ての依頼を集計するには、自分の agmsg-app 登録名を入力します。
-2. [PCのモニター](http://127.0.0.1:19580/)の下部「agmsg Desktop と接続」で「接続コードを発行」→「コピー」を押します。
-3. 上記の手順でアドオンを追加し、ペイン上部の **＋ → アドオンペイン → agmsg Monitor · 全チーム / All teams** を選びます。2分以内にコードを貼り付けて「接続」を押します。
+2. 上記の手順でアドオンを追加し、ペイン上部の **＋ → アドオンペイン → agmsg Monitor · 全チーム / All teams** で「Windowsで番号を照合」を押します。
+3. アドオンとWindowsの確認画面に同じ6桁が出たら、2分以内にWindows側で「許可」を押します。番号が違う場合や、自分で接続を始めていない場合は「拒否」を押してください。
+
+確認画面が出ない場合は「取り消す」を押し、[PCのモニター](http://127.0.0.1:19580/)の下部「agmsg Desktop と接続」で「接続コードを発行」→「コピー」を押します。2分以内にアドオンに貼り付けて「接続」を押します。番号照合には更新済みの常駐版とトレイが必要です。
 
 全チームのペインには「任意のサイト」への通信許可が表示されます。現行コードはこのPCの集計APIだけに接続します。[通信権限の対照表](docs/permissions.md)で、PC・iPhone・各ペインの違いを確認できます。
 

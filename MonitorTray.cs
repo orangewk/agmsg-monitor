@@ -126,6 +126,80 @@ internal sealed class MonitorTray : ApplicationContext
         }
     }
 
+    readonly System.Windows.Forms.Timer pairing = new System.Windows.Forms.Timer();
+    Form prompt;
+    string displayed;
+    bool polling;
+
+    static Dictionary<string, object> PairRequest(string action, string decision)
+    {
+        var req = (HttpWebRequest)WebRequest.Create(Local + "bridge/" + action);
+        req.Proxy = null;
+        req.AllowAutoRedirect = false;
+        req.Method = "POST";
+        req.ContentLength = 0;
+        req.Timeout = req.ReadWriteTimeout = 2500;
+        req.Headers["X-Monitor-Tray"] = "1";
+        if (decision != null) req.Headers["Authorization"] = "Bearer " + decision;
+        using (var res = (HttpWebResponse)req.GetResponse()) {
+            if (res.StatusCode == HttpStatusCode.NoContent) return null;
+            using (var reader = new StreamReader(res.GetResponseStream()))
+                return new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(reader.ReadToEnd());
+        }
+    }
+
+    async void CheckPairing(object sender, EventArgs args)
+    {
+        if (polling || closed) return;
+        polling = true;
+        try {
+            var item = await Task.Run(() => PairRequest("pending", null));
+            if (closed) return;
+            string id = item == null ? null : (string)item["decision"];
+            if (id == displayed) return;
+            ClosePrompt();
+            if (id == null || Convert.ToInt32(item["remaining"]) <= 0) return;
+            displayed = id;
+            var form = prompt = new Form {
+                Text = "agmsg Monitor · 接続の確認", ClientSize = new Size(430, 216),
+                StartPosition = FormStartPosition.CenterScreen, FormBorderStyle = FormBorderStyle.FixedDialog,
+                MaximizeBox = false, MinimizeBox = false, AutoScaleMode = AutoScaleMode.Dpi
+            };
+            var message = new Label { Text = "agmsg の「全チーム」で接続を開始しましたか？\n両方の番号が同じときだけ、集計の共有を許可してください。",
+                Left = 16, Top = 18, Width = 400, Height = 44 };
+            var number = new Label { Text = (string)item["number"], Font = new Font("Consolas", 28, FontStyle.Bold),
+                TextAlign = ContentAlignment.MiddleCenter, Left = 10, Top = 62, Width = 410, Height = 60 };
+            var note = new Label { Text = "心当たりがない場合や番号が違う場合は拒否してください。",
+                Left = 16, Top = 132, Width = 404, Height = 24 };
+            var deny = new Button { Text = "拒否", Left = 194, Top = 166, Width = 100, Height = 32, TabIndex = 0 };
+            var allow = new Button { Text = "許可", Left = 306, Top = 166, Width = 100, Height = 32, TabIndex = 1 };
+            form.Controls.AddRange(new Control[] { message, number, note, deny, allow });
+            form.CancelButton = deny;
+            bool accepted = false;
+            deny.Click += delegate { form.Close(); };
+            allow.Click += delegate { accepted = true; form.Close(); };
+            form.FormClosed += async delegate {
+                if (prompt != form) return;
+                prompt = null;
+                try { await Task.Run(() => PairRequest(accepted ? "allow" : "deny", id)); }
+                catch (Exception) {
+                    if (!closed) tray.ShowBalloonTip(4000, "agmsg Monitor", "接続の確認に失敗しました。", ToolTipIcon.Warning);
+                }
+            };
+            form.Show();
+            deny.Focus();
+        } catch (Exception) { ClosePrompt(); }
+        finally { polling = false; }
+    }
+
+    void ClosePrompt()
+    {
+        var old = prompt;
+        prompt = null;
+        displayed = null;
+        if (old != null) old.Close();
+    }
+
     static void Dashboard() {
         Process.Start(new ProcessStartInfo(Local) { UseShellExecute = true });
     }
@@ -153,6 +227,9 @@ internal sealed class MonitorTray : ApplicationContext
         timer.Interval = 30000;
         timer.Tick += delegate { Refresh(false); };
         timer.Start();
+        pairing.Interval = 3000;
+        pairing.Tick += CheckPairing;
+        pairing.Start();
         EventHandler initial = null;
         initial = delegate { Application.Idle -= initial; Refresh(true); };
         Application.Idle += initial;
@@ -161,6 +238,8 @@ internal sealed class MonitorTray : ApplicationContext
     protected override void ExitThreadCore()
     {
         closed = true;
+        pairing.Dispose();
+        ClosePrompt();
         timer.Dispose();
         tray.Visible = false;
         tray.Dispose(); menu.Dispose();

@@ -1,3 +1,5 @@
+#number{display:block;font:700 38px monospace;letter-spacing:.12em;color:var(--mint)}
+#request{background:var(--mint);color:#07131f;font-weight:bold}
 :root{color-scheme:dark;font:15px/1.55 system-ui,sans-serif;color:#eff6fc;background:#07131f;--mint:#70e6cb}
 *{box-sizing:border-box}main{max-width:960px;margin:auto;padding:12px}header,.line{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 small{color:var(--mint);font:bold 12px monospace;letter-spacing:2px}h1{font-size:24px}h2{font-size:18px;margin:0;overflow-wrap:anywhere}

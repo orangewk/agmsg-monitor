@@ -17,8 +17,10 @@ The Windows dashboard below provides cross-team monitoring, transcript analysis 
 ## All teams on Windows
 
 1. Set up Git for Windows and join an agmsg team on Windows x64. Extract the [ZIP](https://github.com/orangewk/agmsg-monitor/archive/refs/heads/dev.zip), double-click `Install-Monitor.cmd` and enter your agmsg-app member name.
-2. At the bottom of the [PC dashboard](http://127.0.0.1:19580/), expand “agmsg Desktop と接続”, click “接続コードを発行”, then “コピー”.
-3. Install the add-on as above. Choose **+ → Add-on pane → agmsg Monitor · 全チーム / All teams** and paste the code within two minutes. Click **Connect**.
+2. Install the add-on as above. Choose **+ → Add-on pane → agmsg Monitor · 全チーム / All teams** and click **Compare numbers on Windows**.
+3. If the six digits in the pane match the Windows prompt, click **許可** (Allow) within two minutes. Click **拒否** (Deny) if they differ or you did not start the request.
+
+If no prompt appears, click **Cancel**. At the bottom of the [PC dashboard](http://127.0.0.1:19580/), expand “agmsg Desktop と接続”, click “接続コードを発行”, then “コピー”. Paste the code into the pane within two minutes and click **Connect**. Number comparison requires an updated server and tray.
 
 The host lists permission to contact any site. The pane restricts itself to the PC's local summary endpoint. See the [permissions matrix](docs/permissions.md). The installer sets up the tray and login shortcut for this account and downloads a SHA-256 checked Node.js 24.24.0 runtime if Node.js 24.22.1 or later is missing. It looks for agmsg195 first, then agmsg under ~/.agents/skills. It leaves Tailscale unchanged. If running from source, update the checkout and restart the server instead of installing again.
 
