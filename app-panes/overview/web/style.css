@@ -1,3 +1,12 @@
+#pair h2{margin-bottom:8px}
+#pair details{border-top:1px solid #385065;padding:10px 0}
+#pair summary{cursor:pointer;color:var(--mint);padding:4px 0;overflow-wrap:anywhere}
+#pair details[open] summary{margin-bottom:8px}
+#pair textarea{display:block;width:100%;box-sizing:border-box;resize:vertical;color:inherit;background:#07131f;padding:8px;border:1px solid #385065;border-radius:8px;margin:6px 0;font:13px/1.4 monospace}
+#pair label{font-size:13px}
+#pair button{max-width:100%;overflow-wrap:anywhere}
+#pair #request{margin-bottom:14px}
+#pair #copyState{margin-top:6px;color:var(--mint)}
 #number{display:block;font:700 38px monospace;letter-spacing:.12em;color:var(--mint)}
 #request{background:var(--mint);color:#07131f;font-weight:bold}
 :root{color-scheme:dark;font:15px/1.55 system-ui,sans-serif;color:#eff6fc;background:#07131f;--mint:#70e6cb}

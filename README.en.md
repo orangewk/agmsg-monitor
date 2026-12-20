@@ -4,6 +4,24 @@
 
 A Windows dashboard for [agmsg](https://github.com/fujibee/agmsg). Check which agents may be waiting for a reply across teams, then jump into the current Claude Code or Codex conversation from your phone.
 
+## Who is talking, and who needs my answer?
+
+[agmsg](https://github.com/fujibee/agmsg) lets agents in different tools message each other on one PC. This unofficial monitor helps you follow those conversations and find work that needs your decision.
+
+Basic agmsg messaging works without a dedicated daemon or an external network. To give you a view across teams, the Windows monitor starts at login and reads available local Codex and Claude Code transcripts alongside agmsg records. You decide what to do and give instructions in the original conversation.
+
+Suppose a reviewer, `sora`, asks a developer, `mika`, “Can we merge PR #42?”
+
+| Question | Where to look | What you can see |
+| --- | --- | --- |
+| Who asked for what? | agmsg | Read and reply to the message from `sora` to `mika`. |
+| Where might this team be waiting? | **agmsg Monitor** add-on alone | Follow the exchange on the map. Questions without a reply for 15 minutes appear as possible delays. |
+| Which teams need my decision? | **Windows monitor** in a browser | Even if `mika` asked for your approval only in Codex, the monitor can flag the request from an accessible local transcript and link to the conversation when available. |
+
+For the map alone, follow the steps below. For multiple teams, [install the Windows monitor](#windows-monitor).
+
+The Windows monitor processes data locally. The **All teams** pane receives summaries such as team names and counts. Use the [PC dashboard](http://127.0.0.1:19580/) for requests inferred from transcripts and links to conversations. Phone access requires separate Tailscale setup.
+
 ## Open the map in the desktop app
 
 1. In the [agmsg desktop app](https://github.com/fujibee/agmsg/releases/tag/app-v0.6.2), choose **Settings → Add-ons → Install from GitHub**. Enter `orangewk/agmsg-monitor` and choose **Install…**.
@@ -14,10 +32,12 @@ The map pane needs only `messages:read`. It runs without Node.js or a separate s
 
 The Windows dashboard below provides cross-team monitoring, transcript analysis and phone access.
 
+<a id="windows-monitor"></a>
+
 ## All teams on Windows
 
 1. Set up Git for Windows and join an agmsg team on Windows x64. Extract the [ZIP](https://github.com/orangewk/agmsg-monitor/archive/refs/heads/dev.zip), double-click `Install-Monitor.cmd` and enter your agmsg-app member name.
-2. Install the add-on as above. Choose **+ → Add-on pane → agmsg Monitor · 全チーム / All teams** and click **Compare numbers on Windows**.
+2. For browser access, you can now use the [PC dashboard](http://127.0.0.1:19580/). To see counts inside agmsg too, install the add-on, choose **+ → Add-on pane → agmsg Monitor · 全チーム / All teams** and click **Already installed · Compare numbers**.
 3. If the six digits in the pane match the Windows prompt, click **許可** (Allow) within two minutes. Click **拒否** (Deny) if they differ or you did not start the request.
 
 If no prompt appears, click **Cancel**. At the bottom of the [PC dashboard](http://127.0.0.1:19580/), expand “agmsg Desktop と接続”, click “接続コードを発行”, then “コピー”. Paste the code into the pane within two minutes and click **Connect**. Number comparison requires an updated server and tray.

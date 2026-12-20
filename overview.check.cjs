@@ -6,6 +6,7 @@ const {once}=require('node:events')
 test('paired overview uses real HTTP in an opaque sandbox and clears on revocation',async t=>{
  const {bridge}=await import('./bridge.mts')
  const serve=bridge()
+ let offline=true
  const listen=async handler=>{
    const s=http.createServer(handler).listen(0,'127.0.0.1')
    await once(s,'listening')
@@ -16,6 +17,7 @@ test('paired overview uses real HTTP in an opaque sandbox and clears on revocati
    req.headers.host='127.0.0.1:19580'
    if(req.headers.origin===api)req.headers.origin='http://127.0.0.1:19580'
    if(req.url==='/')return res.end('<!doctype html><html>PC</html>')
+   if(offline && req.url==='/bridge/request')return res.destroy()
    serve(req,res,async()=>({at:Date.now(),groups:[
      {team:'orchard',requests:2,messages:3,members:2,unread:0,flags:1},
      {team:'river',requests:'missing',messages:null,members:0,unread:null,flags:null}
@@ -42,6 +44,24 @@ test('paired overview uses real HTTP in an opaque sandbox and clears on revocati
  p.setDefaultTimeout(6000)
  await p.goto(host)
  const f=p.frameLocator('iframe')
+ assert.equal(await f.locator('#setup').evaluate(el=>el.open),false)
+ await f.locator('#request').click()
+ await f.getByText(/番号照合を開始できません/).waitFor()
+ assert.equal(await f.locator('#setup').evaluate(el=>el.open),true)
+ assert.equal(await f.locator('main').evaluate(el=>el.scrollWidth<=el.clientWidth),true)
+ offline=false
+ assert.match(await f.locator('#steps').innerText(),/Install-Monitor.cmd/)
+ await f.locator('#copy').click()
+ await f.locator('#copyState').getByText(/Ctrl|コピーしました/).waitFor()
+ const zip=await f.locator('#zip').evaluate(el=>el.value.slice(el.selectionStart,el.selectionEnd))
+ assert.equal(zip,'https://github.com/orangewk/agmsg-monitor/archive/refs/heads/dev.zip')
+ assert.ok(fs.readFileSync('README.md','utf8').includes(zip))
+ await f.locator('#language').click()
+ await f.getByText(/First time/).waitFor()
+ assert.ok(fs.readFileSync('README.en.md','utf8').includes(zip))
+ await f.locator('#language').click()
+ await f.locator('#install').click()
+ await f.locator('#fallback').click()
  await f.locator('#code').fill(await post('code'))
  await f.locator('#connect').click()
  await f.getByText('orchard').waitFor()

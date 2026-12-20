@@ -64,4 +64,4 @@ if (!(Test-Path "$root\monitor.local.json")) {
 if ($LASTEXITCODE) { throw 'Node.js cannot load the monitor.' }
 & "$root\Install-Tray.ps1" -NodePath $runtime -Destination $dest -BuildOnly:([bool]$StageOnly)
 Write-Host "Monitor files: $root"
-if (!$StageOnly) { Write-Host 'Open http://127.0.0.1:19580/ and issue a code at the bottom of the page.' }
+if (!$StageOnly) { Write-Host 'PC dashboard: http://127.0.0.1:19580/  Optional: in the All teams pane, compare the six digits and allow only if they match.' }

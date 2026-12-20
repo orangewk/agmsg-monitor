@@ -27,7 +27,15 @@ function render(){
   document.documentElement.lang=t('ja','en')
   label('language','English','日本語')
   label('title','全チーム','All teams')
-  label('request','Windowsで番号を照合','Compare numbers on Windows')
+  label('why','どのチームが返事を待っていますか？','Which teams are waiting for a reply?')
+  label('intro','判断待ち・詰まり候補・未読をチーム別に表示します。集計にはこのPCで動くWindows常駐版が必要です。交信地図だけなら「agmsg Monitor」を選んでください。','Compare requests, possible delays and unread counts. This view needs the Windows monitor running on this PC. For the map alone, choose agmsg Monitor.')
+  label('install','初めての方 · Windows常駐版を入れる','First time? Get the Windows monitor')
+  label('requirements','Windows x64、Git for Windows、agmsgのチーム参加が必要です。下のURLをコピーしてブラウザのアドレス欄に貼り付け、EnterでZIPをダウンロードします。','Requires Windows x64, Git for Windows and an agmsg team. Paste this URL into your browser address bar and press Enter to download the ZIP.')
+  label('urlLabel','配布用ZIPのURL','ZIP download URL')
+  label('copy','URLをコピー','Copy URL')
+  label('steps','ZIPをすべて展開し、Install-Monitor.cmd をダブルクリックします。自分のagmsg登録名を入力し、トレイにアイコンが出たら下のボタンで番号を照合します。','Extract the entire ZIP, double-click Install-Monitor.cmd and enter your agmsg member name. When the tray icon appears, compare numbers below.')
+  label('request','インストール済み · 番号を照合','Already installed · Compare numbers')
+  label('fallback','コードで接続する','Use a pairing code')
   label('compare','この画面とWindowsの6桁が同じときだけ、2分以内に「許可」を押してください。確認画面が出ないときは「取り消す」を押してコードで接続できます。','Within two minutes, click 許可 (Allow) on Windows only if both numbers match. If no prompt appears, cancel and use a code.')
   label('cancel','取り消す','Cancel')
   $('match').hidden=!challenge
@@ -44,10 +52,11 @@ function render(){
   $('connect').disabled=$('refresh').disabled=!!pending
   const status={idle:'',matching:'',busy:t('別の要求を確認中か、再試行までの待ち時間です。30秒以上あけてください。','Another request is pending or rate limited. Wait at least 30 seconds.'),
     denied:t('接続できませんでした。拒否または期限切れです。','Request declined or expired.'),
-    unavailable:t('番号照合を開始できません。常駐版とトレイを更新するか、コードで接続してください。','Update the server and tray or use a pairing code.'),waiting:t('集計中…','Loading…'),expired:t('コードが無効か期限切れです。再発行してください。','Invalid or expired. Issue a new code.'),
+    unavailable:t('番号照合を開始できません。上の導入手順で常駐版を準備し、トレイの起動を確認してください。','Follow the setup steps above and check that the Windows tray is running.'),waiting:t('集計中…','Loading…'),expired:t('コードが無効か期限切れです。再発行してください。','Invalid or expired. Issue a new code.'),
     error:t('取得失敗。常駐版の起動とバージョンを確認してください。','Unable to load. Check the Windows monitor and its version.')}
   $('state').textContent=phase==='waiting'?status.waiting:data?data.groups.length+t(' チーム · 集計開始 ',' teams · scan started ')+new Date(data.at).toLocaleTimeString():status[phase]
   $('groups').replaceChildren(...(data?[...data.groups].sort((a,b)=>score(b)-score(a)).map(card):[]))
+  $('note').hidden=!token
   label('note','チーム名と集計値のみ。詰まりは直近100通からの推定です。内訳の取得に失敗したチームは件数を表示しません。表示中は1分ごとに更新。接続は最長8時間です。','Team names and counts only. Delays are estimates from up to 100 recent messages. Incomplete counts are marked unavailable. Refreshes every minute while visible. Sessions last up to 8 hours.')
 }
 function reset(next){
@@ -88,7 +97,24 @@ async function compare(){
       return
     }
   }catch(error){
-    if(pending===controller) reset(error===429?'busy':error===401?'denied':'unavailable')
+    if(pending!==controller) return
+    const state=error===429?'busy':error===401?'denied':'unavailable'
+    reset(state)
+    if(state==='unavailable'){
+      $('setup').open=true
+      $('install').focus()
+    }
+  }
+}
+$('copy').onclick=async()=>{
+  const url=$('zip')
+  url.focus()
+  url.select()
+  try{
+    await navigator.clipboard.writeText(url.value)
+    label('copyState','コピーしました。ブラウザのアドレス欄に貼り付けてください。','Copied. Paste into your browser address bar.')
+  }catch{
+    label('copyState','URLを選択しました。Ctrl+C でコピーしてください。','URL selected. Press Ctrl+C to copy.')
   }
 }
 $('request').onclick=compare
@@ -133,6 +159,6 @@ async function load(){
 $('connect').onclick=$('refresh').onclick=load
 $('code').onkeydown=e=>{if(e.key==='Enter')load()}
 $('disconnect').onclick=()=>reset('idle')
-$('language').onclick=()=>{ja=!ja;render()}
+$('language').onclick=()=>{ja=!ja;$('copyState').textContent='';render()}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&token)load()})
 render()
