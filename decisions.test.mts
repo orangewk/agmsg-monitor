@@ -168,3 +168,34 @@ test('D3: an automated follow-up cannot replace a pending question',()=>{
     codex(-20000,'assistant','PR #43 をマージしてよいですか？'))
   assert.deepEqual(state.pending?.refs,['https://github.com/example/demo/pull/42'])
 })
+
+test('a single actionable PR can progress from local merge history alone',async()=>{
+ const {mergeProgress}=await import('./tracking.mts')
+ const url='https://github.com/example/demo/pull/42'
+ const request={key:'a',body:'【判断】#42 初見の判定を入口に限り、Ready化と必須CI後の配備へ進めてよいですか？ '+url+'#issuecomment-1',at:new Date(now-60000).toISOString()}
+ const lookup=async()=>({branch:'main',integrated:now-1000})
+ const result=await mergeProgress([request],lookup)
+ assert.deepEqual(result.get('a'),{source:'git',branch:'main',integrated:now-1000})
+ for(const body of ['マージしてから配備しました。次の判断は？ '+url,'マージしていません。配備の可否は？ '+url,'配備してよいですか？ '+url,'マージ後、配備してよいですか？ '+url,
+   'マージ済み。配備判断をお願いします '+url,'マージしてよいですか？ PR #42',
+   'マージしてよいですか？ '+url+' #43',request.body+' https://github.com/other/demo/pull/42',
+   'マージしてよいですか？ '+url+'/files/../43']){
+   assert.equal((await mergeProgress([{...request,body}],lookup)).size,0,body)
+ }
+ const merge={...request,key:'b',body:'【承認】'+url+' をマージしてよいですか？'}
+ assert.equal((await mergeProgress([merge],lookup)).size,1)
+ assert.equal((await mergeProgress([merge,request],lookup)).size,0)
+ for(const integrated of [now-60000,now-70000,now+60000]){
+   assert.equal((await mergeProgress([merge],async()=>({branch:'dev',integrated}))).size,0)
+ }
+ assert.equal((await mergeProgress([merge],async()=>undefined)).size,0)
+})
+
+test('only an actual two-parent merge counts, not a later log entry', async()=>{
+ const {mergeHistory}=await import('./tracking.mts')
+ const log=['202 abc 記録 (#42)','201 abc Merge pull request #43 from sample/head',
+   '200 abc def Merge pull request #42 from sample/head'].join('\n')
+ for(const branch of ['main','dev']){
+   assert.deepEqual([...mergeHistory(log,branch)],[['42',{branch,integrated:200000}]])
+ }
+})

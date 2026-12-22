@@ -68,6 +68,14 @@ test('mobile requests, undo, status failures and layout',async()=>{
  assert.match(await p.locator('#progressList').innerText(),/関連する完了報告/)
  assert.match(await p.locator('#progressList').innerText(),/統合を確認/)
  assert.equal(await p.locator('#progressList .chatLink').count(),2)
+ await p.evaluate(()=>{
+   calls[0].evidence={source:'git',branch:'main',integrated:Date.now()}
+   showCalls()
+ })
+ assert.match(await p.locator('#progressList').innerText(),/origin\/main.*マージ/)
+ assert.doesNotMatch(await p.locator('#progressList').innerText(),/関連する完了報告|Invalid Date/)
+ assert.equal(await p.locator('#progressList button').textContent(),'対応済みにする')
+ assert.equal(await p.locator('#archive button').count(),0)
  assert(await p.evaluate(()=>document.documentElement.scrollWidth<=390))
  assert.deepEqual(errors,[])
  data['/calls'].items=['【依頼】調査','【確認】進行','どうしますか？','【報告】完了？'].map((body,i)=>({...data['/calls'].items[0],key:'demo'+i,body}))

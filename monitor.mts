@@ -8,7 +8,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { codexFile, inspectInbox } from './empty-inbox.mts'
-import { unseenThreads,integration } from './tracking.mts'
+import { unseenThreads,integration,mergeProgress,confirmedMerge } from './tracking.mts'
 import { callEvidence, uniqueEvidence, type Decisions } from './decisions.mts'
 import { findFlags } from './agmsg-monitor/flow.mts'
 
@@ -331,14 +331,17 @@ function calls(){
 }
 const decisionTag=/^\s*(?:【(判断|承認|質問|相談|依頼|確認)】|(?!【(?:完了|報告|異常)】)[\s\S]*[？?]\s*$)/
 const serveBridge=bridge()
-function progressFor(items:Call[]){
-  return uniqueEvidence(items.filter(item=>decisionTag.test(item.body)),evidenceFor)
+async function progressFor(items:Call[]){
+  const requests=items.filter(item=>decisionTag.test(item.body))
+  const conversation=uniqueEvidence(requests,evidenceFor)
+  const git=await mergeProgress(requests,(repo,id)=>confirmedMerge(repo,id,settings.projects))
+  return {has:(key:string)=>conversation.has(key)||git.has(key),conversation,git}
 }
 async function summary(){
   const now=Date.now()
   await refreshTeams(now)
   const [flow,records]=await Promise.all([teamFlow(now),calls()])
-  const progress=progressFor(records.items)
+  const progress=await progressFor(records.items)
   return {at:flow.at,groups:flow.groups.map(g=>({
     team:g.team,members:g.members?.length??null,messages:g.messages?.length??null,
     unread:g.unread, flags:g.unread===null||g.messages===null?null:g.flags.length,
@@ -388,11 +391,11 @@ const handle: RequestListener = async (req, res) => {
     }
     if (req.url === '/calls') {
       const result = await calls()
-      const progress=progressFor(result.items)
+      const progress=await progressFor(result.items)
       const items = await Promise.all(result.items.map(async item=>{
-        const evidence=progress.get(item.key)
+        const evidence=progress.conversation.get(item.key)
         const integrated=evidence?await integration(evidence.refs,Date.parse(item.at),settings.projects):undefined
-        return {...item,done:answered.has(item.key),evidence:evidence&&{...evidence,integrated}}
+        return {...item,done:answered.has(item.key),evidence:evidence?{...evidence,integrated}:progress.git.get(item.key)}
       }))
       res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({...result,items}))
       return

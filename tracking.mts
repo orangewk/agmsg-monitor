@@ -24,10 +24,14 @@ export function mergedPulls(history:string){
   }
   return result
 }
-async function history(cwd:string,repo:string){
+async function checkedOrigin(cwd:string,repo:string){
   const options={cwd,windowsHide:true,timeout:4000}
   const origin=await run('git',['remote','get-url','origin'],options)
   if(origin.stdout.trim().replace(/\.git$/,'')!=='https://github.com/'+repo) throw Error('origin mismatch')
+  return options
+}
+async function history(cwd:string,repo:string){
+  const options=await checkedOrigin(cwd,repo)
   const {stdout}=await run('git',['log','-1500','--format=%ct %s','refs/remotes/origin/dev','--'],options)
   return mergedPulls(stdout)
 }
@@ -47,4 +51,70 @@ export async function integration(refs:string[],at:number,projects?:Record<strin
     const merged=(await entry.data).get(id)
     if(merged&&merged>=at&&merged<=Date.now()) return merged
   }catch{return null}
+}
+
+type Merge={branch:string,integrated:number}
+const mergeCache=new Map<string,{at:number,data:Promise<Map<string,Merge>>}>()
+
+// A subject ending in (#N) can also be a follow-up report. For automatic
+// progress require the standard merge subject and two parents on the base.
+export function mergeHistory(log:string,branch:string){
+  const result=new Map<string,Merge>()
+  for(const line of log.split('\n')){
+    const m=/^(\d+) [a-f0-9]+ [a-f0-9]+ Merge pull request #(\d+) from \S+/.exec(line)
+    if(m&&!result.has(m[2])) result.set(m[2],{branch,integrated:Number(m[1])*1000})
+  }
+  return result
+}
+async function readMerges(cwd:string,repo:string){
+  const options=await checkedOrigin(cwd,repo)
+  const logs=await Promise.all(['main','dev'].map(async branch=>{
+    try{
+      const {stdout}=await run('git',['log','-1500','--first-parent','--merges','--format=%ct %P %s','refs/remotes/origin/'+branch,'--'],options)
+      return mergeHistory(stdout,branch)
+    }catch{return new Map<string,Merge>()}
+  }))
+  return new Map(logs.flatMap(log=>[...log]))
+}
+export async function confirmedMerge(repo:string,id:string,projects?:Record<string,string>){
+  const cwd=projects?.[repo]
+  if(!cwd) return
+  const key=JSON.stringify([cwd,repo])
+  let entry=mergeCache.get(key)
+  if(!entry||Date.now()-entry.at>60000){
+    entry={at:Date.now(),data:readMerges(cwd,repo)}
+    mergeCache.set(key,entry)
+  }
+  try{return (await entry.data).get(id)}catch{return undefined}
+}
+
+function mergeRequest(body:string){
+  const links=[...body.matchAll(/https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/([1-9]\d*)(?=[?#\s)）、。]|$)/g)]
+  if(!links.length||links.length!==(body.match(/\/pull\//g)||[]).length) return
+  const [,repo,id]=links[0]
+  if(links.some(m=>m[1]!==repo||m[2]!==id)) return
+  const text=body.replace(/https?:\/\/\S+/g,'')
+  if([...text.matchAll(/#(\d+)/g)].some(m=>m[1]!==id)) return
+  // Require a decision about the PR itself, not a mention of a past merge.
+  const action=/(?:Ready化|マージ|統合)\s*(?:して(?:も)?(?:よい|いい|良い|ください)|しましょうか|の?(?:承認|許可|可否|判断)|を(?:お願い|進め)|に進めて)/i
+  const combined=/Ready化と[^。！？?\n]{1,40}(?:へ|に)進めて(?:も)?(?:よい|いい|良い)/i
+  if(!action.test(text)&&!combined.test(text)) return
+  return {repo,id}
+}
+
+export async function mergeProgress(items:{key:string,body:string,at:string}[],
+  lookup:(repo:string,id:string)=>Promise<Merge|undefined>){
+  const progress=new Map<string,Merge&{source:'git'}>()
+  const candidates=items.flatMap(item=>{
+    const ref=mergeRequest(item.body)
+    return ref?[{...item,...ref}]:[]
+  })
+  await Promise.all(candidates.map(async item=>{
+    const {repo,id,key}=item
+    if(candidates.some(c=>c.key!==key&&c.repo===repo&&c.id===id)) return
+    const merge=await lookup(repo,id)
+    if(merge&&merge.integrated>Date.parse(item.at)&&merge.integrated<=Date.now())
+      progress.set(key,{source:'git',...merge})
+  }))
+  return progress
 }

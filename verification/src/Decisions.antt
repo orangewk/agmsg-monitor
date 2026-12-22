@@ -136,3 +136,28 @@ progress-trace : (s : Stage) →
   review (step (step s (human target)) tool) target target yes no ≡ progress
 unfolding review step decide expected
 progress-trace s = refl
+
+-- Fallback for an explicit request with no matching conversation report.
+-- Eligible means a unique PR and an actionable Ready/merge request.
+-- Merge evidence requires the same repository, number and a later merge.
+prView : Flag → Flag → Flag → View
+prView eligible merged yes = handled
+prView no merged no = waiting
+prView yes no no = waiting
+prView yes yes no = progress
+
+pr-manual : (e m : Flag) → prView e m yes ≡ handled
+unfolding prView
+pr-manual e m = refl
+
+pr-ambiguous : (m : Flag) → prView no m no ≡ waiting
+unfolding prView
+pr-ambiguous m = refl
+
+pr-unconfirmed : prView yes no no ≡ waiting
+unfolding prView
+pr-unconfirmed = refl
+
+pr-progress : prView yes yes no ≡ progress
+unfolding prView
+pr-progress = refl
