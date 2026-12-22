@@ -63,4 +63,5 @@
 !verification/src/
 !verification/src/Lib.antt
 !verification/src/Decisions.antt
+!verification/src/Delivery.antt
 !verification/findings.md

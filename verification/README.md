@@ -17,3 +17,13 @@ The clock uses nonnegative integer milliseconds. Elapsed ticks must be monotone.
 The model tracks one request. The host maps a valid claim and operation nonce to `same`, validates both deadlines, and discards recovery on each stop event. The model assumes those guards and fresh session identifiers. It shows that retrying within the window returns the original session without issuing a second one. A lost response can still require a new pairing if no retry arrives in time.
 
 Run `node --test bridge.test.mts overview.check.cjs` with Playwright and Edge available to check the actual guards and simulate a lost HTTP response.
+
+## Inbox notifications
+
+`Delivery.antt` models one reachable seat, a stable destination and cursor during a retry, and a process that stays alive. The caller classifies transport results and time windows. The model checks what happens on an eligible poll. It cannot guarantee a poll, receipt by a person, or exactly-once delivery. The handoff alternative in `scan` is for comparison only. The patch uses the existing seat cursor (`seat-scan`).
+
+Apply the full patch to a clean agmsg v1.9.5 checkout, then run the two suites with Node 24.
+
+```sh
+node --test --test-concurrency=1 tests/agmsgd_codex_queue.test.mjs tests/agmsgd_claude_code_queue.test.mjs
+```

@@ -1,5 +1,5 @@
 diff --git a/scripts/daemon/channels/claude-code-queue.mjs b/scripts/daemon/channels/claude-code-queue.mjs
-index 744901c..809aa2d 100644
+index 744901c..a5136eb 100644
 --- a/scripts/daemon/channels/claude-code-queue.mjs
 +++ b/scripts/daemon/channels/claude-code-queue.mjs
 @@ -10,6 +10,7 @@
@@ -10,15 +10,53 @@ index 744901c..809aa2d 100644
  import { createSeatPoller } from '../seat-poll.mjs';
  import { homedir } from "node:os";
  import { join } from "node:path";
-@@ -126,6 +127,7 @@ export function createClaudeCodeQueueChannel({
+@@ -107,6 +108,7 @@ export function createClaudeCodeQueueChannel({
+   seatDeadlineMs = SEAT_DEADLINE_MS,
+   timeoutMs = SEND_TIMEOUT_MS,
+   now = Date.now,
++  ticks = () => performance.now(),
+   log = (message) => logLine(installRoot, message),
+   listSeats = listClaudeCodeRegistrations,
+   readSession = readClaudeRoleSession,
+@@ -126,6 +128,7 @@ export function createClaudeCodeQueueChannel({
  }) {
    let stopped = false;
    const book = createSeatBook(now);
-+  const guard = createInboxGuard(now);
++  const guard = createInboxGuard(now, ticks);
    let rosterReasons = new Map();
    let activePoll = null;
    let activePollSignal;
-@@ -278,9 +280,10 @@ export function createClaudeCodeQueueChannel({
+@@ -146,7 +149,7 @@ export function createClaudeCodeQueueChannel({
+   const gonePipes = new Map();
+   const checkSocket = (seat, path) => {
+     const at = hostPlatform === "win32" ? gonePipes.get(seat)?.paths.get(path) : undefined;
+-    if (at !== undefined && now() - at < LOOKUP_EVERY_MS) {
++    if (at !== undefined && ticks() - at < LOOKUP_EVERY_MS) {
+       return { state: "unreadable", reason: "messaging_socket_missing" };
+     }
+     return socketAlive(path);
+@@ -158,7 +161,7 @@ export function createClaudeCodeQueueChannel({
+       entry = { recordPath, paths: new Map() };
+       gonePipes.set(seat, entry);
+     }
+-    entry.paths.set(path, now());
++    entry.paths.set(path, ticks());
+   };
+   const unreachable = new Map();
+   const downKept = new Set();
+@@ -186,9 +189,9 @@ export function createClaudeCodeQueueChannel({
+   // could not even say whether the session is alive.
+   function seatUnreachable(team, agent, state, reason) {
+     const seat = seatKey(team, agent);
+-    const first = unreachable.get(seat) ?? now();
++    const first = unreachable.get(seat) ?? ticks();
+     unreachable.set(seat, first);
+-    if (now() - first < downAfterMs) return;
++    if (ticks() - first < downAfterMs) return;
+     const recovery = `run /agmsg actas ${agent} in that session`;
+     if (downSet(downKeyOf(team, agent), state, `agmsgd cannot reach ${agent}@${team} (${reason}); messages are stored but not delivered`, recovery)) downKept.add(seat);
+   }
+@@ -278,9 +281,10 @@ export function createClaudeCodeQueueChannel({
        saveSeat(book, { seat, messagingSocket: record.messaging_socket, state: "blocked", reason: `message_store_unreadable:${error.message}` });
        return;
      }
@@ -31,32 +69,74 @@ index 744901c..809aa2d 100644
      } catch (error) {
        saveSeat(book, { seat, messagingSocket: record.messaging_socket, state: "blocked", reason: `message_store_unreadable:${error.message}` });
        return;
-@@ -360,8 +363,10 @@ export function createClaudeCodeQueueChannel({
+@@ -317,7 +321,7 @@ export function createClaudeCodeQueueChannel({
+       } else {
+         found.delete(seat);
+         const before = lastLookup.get(seat);
+-        if (!before || now() - before.at >= LOOKUP_EVERY_MS) {
++        if (!before || ticks() - before.at >= LOOKUP_EVERY_MS) {
+           let result;
+           try {
+             result = await lookupSession({ configDir: nativePath(record.claude_config_dir, hostPlatform), sessionId: record.session, platform: hostPlatform });
+@@ -326,7 +330,7 @@ export function createClaudeCodeQueueChannel({
+           }
+           lookupState = result.state;
+           lookupReason = result.reason ?? "";
+-          lastLookup.set(seat, { at: now(), state: lookupState, reason: lookupReason, identity });
++          lastLookup.set(seat, { at: ticks(), state: lookupState, reason: lookupReason, identity });
+           // The sessions file names the pipe the live process has now: that
+           // outranks an earlier ENOENT on the same name.
+           if (result.state === "found") gonePipes.get(seat)?.paths.delete(result.socket);
+@@ -335,7 +339,7 @@ export function createClaudeCodeQueueChannel({
+             socketPath = result.socket; source = "socket_from_sessions_file"; socketCheck = { state: "ok" };
+           } else if (result.state === "found") {
+             lookupState = "unreachable"; lookupReason = "sessions_file_socket_missing";
+-            lastLookup.set(seat, { at: now(), state: lookupState, reason: lookupReason, identity });
++            lastLookup.set(seat, { at: ticks(), state: lookupState, reason: lookupReason, identity });
+           }
+         } else {
+           // A socket found earlier that no longer answers: reachable by nobody.
+@@ -360,8 +364,14 @@ export function createClaudeCodeQueueChannel({
        return;
      }
      seatReachable(team, agent);
 -    if (!snapshot.unread || stopped) {
 -      saveSeat(book, { seat, messagingSocket: socketPath, state: "addressable", reason: source });
-+    const target = socketPath;
++    const target = record.session ? JSON.stringify([record.claude_config_dir, record.session]) : socketPath;
++    if (guard.cooling(seat, target, cursor, snapshot.unread)) {
++      saveSeat(book, { seat, messagingSocket: socketPath, state: "blocked", reason: "delivery_result_unknown_retry_wait" });
++      return;
++    }
 +    const held = guard.hold(seat, target, cursor, snapshot);
 +    if (!snapshot.unread || stopped || held) {
 +      saveSeat(book, { seat, messagingSocket: socketPath, state: "addressable", reason: held ? "inbox_coalesced" : source });
        return;
      }
  
-@@ -402,9 +407,9 @@ export function createClaudeCodeQueueChannel({
+@@ -391,6 +401,9 @@ export function createClaudeCodeQueueChannel({
+       result = { state: "failed", reason: `send_error:${error?.code ?? error?.message ?? String(error)}` };
+     }
+     if (result.state !== "sent") {
++      if (result.reason === "send_timeout" || result.reason?.startsWith("socket_write_error:") || result.reason?.startsWith("send_error:")) {
++        guard.uncertain(seat, target, cursor);
++      }
+       setQueueState(db, id, "expired");
+       if (result.reason === "socket_error:ENOENT" || result.reason === "messaging_socket_missing") {
+         markPipeGone(seat, record.messaging_socket, socketPath);
+@@ -402,9 +415,10 @@ export function createClaudeCodeQueueChannel({
        return;
      }
      // A completed socket write is delivery. Keep the snapshot cursor on the
 -    // existing confirmed row; neither inbox reads nor transcript evidence gate
 -    // later nudges for unread messages beyond that cursor.
 +    // existing confirmed row. Only the bounded guard may delay the next nudge.
++    guard.uncertain(seat, target, cursor); // Retain the delay if persistence throws.
      setQueueState(db, id, "confirmed");
 +    guard.accepted(seat, target, snapshot.upTo);
      saveSeat(book, { seat, messagingSocket: socketPath, state: "addressable", reason: source });
    }
  
-@@ -450,6 +455,7 @@ export function createClaudeCodeQueueChannel({
+@@ -450,6 +464,7 @@ export function createClaudeCodeQueueChannel({
            // Logged once, then dropped: a renamed or departed seat is not kept as a
            // stale row under its old name until agmsgd restarts (#2050).
            seatPoller.changeState(key, () => saveSeat(book, { seat: key, state: "unaddressable", reason: "seat_registration_missing" }));
@@ -64,7 +144,7 @@ index 744901c..809aa2d 100644
            book.delete(key);
          }
        }
-@@ -477,7 +483,7 @@ export function createClaudeCodeQueueChannel({
+@@ -477,7 +492,7 @@ export function createClaudeCodeQueueChannel({
      name: 'claude-code',
      reportTimeout: seatPoller.reportTimeout,
      seatKind: 'claude_code',
@@ -124,7 +204,7 @@ index 6172159..ffc7538 100644
      };
    } catch (error) {
 diff --git a/scripts/daemon/channels/codex-queue.mjs b/scripts/daemon/channels/codex-queue.mjs
-index a66487c..ddf6293 100644
+index a66487c..4785df5 100644
 --- a/scripts/daemon/channels/codex-queue.mjs
 +++ b/scripts/daemon/channels/codex-queue.mjs
 @@ -2,6 +2,7 @@
@@ -135,15 +215,66 @@ index a66487c..ddf6293 100644
  import { createSeatPoller } from '../seat-poll.mjs';
  import { createHash } from "node:crypto";
  import { homedir, hostname } from "node:os";
-@@ -339,6 +340,7 @@ export function createCodexQueueChannel({
+@@ -283,7 +284,7 @@ function bridgeState(runDir, team, agent, projects) {
+ // Pending rows reserve a writer, never wait for Codex to consume a nudge.
+ // Old 1.6.0 receipts are delivery evidence too. Every unresolved reservation,
+ // including a crash before child registration, has the same maximum lifetime.
+-function pendingObservation(pending, now, observeGroup, timeoutMs, ages) {
++function pendingObservation(pending, now, ticks, observeGroup, timeoutMs, ages) {
+   let children;
+   try { children = JSON.parse(pending.children); } catch { /* incomplete or damaged record */ }
+   let reason = "child_group_record_unreadable";
+@@ -302,12 +303,13 @@ function pendingObservation(pending, now, observeGroup, timeoutMs, ages) {
+   } else if (pending.children === "incomplete" || children?.state === "incomplete") {
+     reason = "queue_child_state_incomplete";
+   } else if (children?.reason) reason = children.reason;
+-  const clock = now();
++  const clock = ticks();
+   // A corrupt/future timestamp must not become a permanent reservation. The
+   // first observation supplies a bounded fallback age for that row.
+   if (!ages.has(pending.id)) {
+     const created = Date.parse(pending.created_at);
+-    ages.set(pending.id, Number.isFinite(created) && created <= clock ? created : clock);
++    const age = Number.isFinite(created) ? Math.max(0, now() - created) : 0;
++    ages.set(pending.id, clock - age);
+   }
+   const start = ages.get(pending.id);
+   if (clock - start >= timeoutMs + QUEUE_KILL_GRACE_MS) {
+@@ -325,6 +327,7 @@ export function createCodexQueueChannel({
+   seatDeadlineMs = SEAT_DEADLINE_MS,
+   timeoutMs = QUEUE_TIMEOUT_MS,
+   now = Date.now,
++  ticks = () => performance.now(),
+   log = (message) => logLine(installRoot, message),
+   listSeats = listCodexRegistrations,
+   readSession = readRoleSession,
+@@ -339,6 +342,7 @@ export function createCodexQueueChannel({
  }) {
    let stopped = false;
    const book = createSeatBook(now);
-+  const guard = createInboxGuard(now);
++  const guard = createInboxGuard(now, ticks);
    let rosterReasons = new Map();
    let activeController = null;
    let activePoll = null;
-@@ -474,9 +476,10 @@ export function createCodexQueueChannel({
+@@ -365,7 +369,7 @@ export function createCodexQueueChannel({
+       // blocked exactly as before.
+       const current = readSession(join(installRoot, "run"), team, agent);
+       if (current.state === "present" && current.record.thread && current.record.thread !== pending.thread) {
+-        const old = pendingObservation(pending, now, observeGroup, timeoutMs, pendingAges);
++        const old = pendingObservation(pending, now, ticks, observeGroup, timeoutMs, pendingAges);
+         if (!old.childrenUnresolved) {
+           setQueueState(db, pending.id, "expired", old.state === "expired" ? old.reason : undefined);
+           pending = null;
+@@ -373,7 +377,7 @@ export function createCodexQueueChannel({
+       }
+     }
+     if (pending) {
+-      const observation = pendingObservation(pending, now, observeGroup, timeoutMs, pendingAges);
++      const observation = pendingObservation(pending, now, ticks, observeGroup, timeoutMs, pendingAges);
+       if (observation.childrenUnresolved && pending.codex_home) blockedCodexHomes.add(homeKey(pending.codex_home));
+       if (observation.state !== "pending") {
+         setQueueState(db, pending.id, observation.state, observation.reason);
+@@ -474,9 +478,10 @@ export function createCodexQueueChannel({
        return;
      }
  
@@ -156,28 +287,60 @@ index a66487c..ddf6293 100644
      } catch (error) {
        saveSeat(book, { seat, thread: record.thread, codexHome: record.codex_home, state: "blocked", reason: `message_store_unreadable:${error.message}` });
        return;
-@@ -496,8 +499,10 @@ export function createCodexQueueChannel({
+@@ -496,8 +501,14 @@ export function createCodexQueueChannel({
        saveSeat(book, { seat, thread: record.thread, codexHome: record.codex_home, state: "addressable", reason: "shared_codex_home_queue_pending" });
        return;
      }
 -    if (!snapshot.unread || stopped) {
 -      saveSeat(book, { seat, thread: record.thread, codexHome: record.codex_home, state: "addressable", reason: bridge.reason });
 +    const target = JSON.stringify([record.codex_home, record.thread]);
++    if (guard.cooling(seat, target, cursor, snapshot.unread)) {
++      saveSeat(book, { seat, thread: record.thread, codexHome: record.codex_home, state: "blocked", reason: "delivery_result_unknown_retry_wait" });
++      return;
++    }
 +    const held = guard.hold(seat, target, cursor, snapshot);
 +    if (!snapshot.unread || stopped || held) {
 +      saveSeat(book, { seat, thread: record.thread, codexHome: record.codex_home, state: "addressable", reason: held ? "inbox_coalesced" : bridge.reason });
        return;
      }
  
-@@ -527,6 +532,7 @@ export function createCodexQueueChannel({
+@@ -523,17 +534,25 @@ export function createCodexQueueChannel({
+         signal: pollSignal() ?? activeController.signal,
+         onChildStart: (pid) => recordChildStart(db, id, pid, captureGroup, log),
+       });
++    } catch (error) {
++      guard.uncertain(seat, target, cursor);
++      throw error;
+     } finally {
        if (activeController === controller) activeController = null;
      }
++    // Start the delay before recording a receipt. A failed commit leaves delivery uncertain.
++    if (result.kind !== "archived" && result.kind !== "no_rollout" && result.started !== false) {
++      guard.uncertain(seat, target, cursor);
++    }
      recordChildResult(db, id, result);
 +    if (result.kind === "queued") guard.accepted(seat, target, snapshot.upTo);
      if (result.kind === "failed" && result.started === false) {
        saveSeat(book, { seat, thread: record.thread, codexHome: record.codex_home, state: "addressable", reason: result.reason });
        return;
-@@ -611,6 +617,7 @@ export function createCodexQueueChannel({
+     }
+     // recordChildResult persisted the receipt atomically with the result. A
+     // pending writer reserves CODEX_HOME, but its snapshot is already notified.
+-    const child = pendingObservation(readPending(db, seat), now, observeGroup, timeoutMs, pendingAges);
++    const child = pendingObservation(readPending(db, seat), now, ticks, observeGroup, timeoutMs, pendingAges);
+     if (child.state !== "pending") setQueueState(db, id, child.state, child.reason);
+     if (child.childrenUnresolved) blockedCodexHomes.add(homeKey(record.codex_home));
+     if (result.kind === "archived" || result.kind === "no_rollout") {
+@@ -593,7 +612,7 @@ export function createCodexQueueChannel({
+       const activeIds = new Set(pendingRows.map(row => row.id));
+       for (const id of pendingAges.keys()) if (!activeIds.has(id)) pendingAges.delete(id);
+       for (const row of pendingRows) {
+-        if (pendingObservation(row, now, observeGroup, timeoutMs, pendingAges).childrenUnresolved && row.codex_home) blockedCodexHomes.add(homeKey(row.codex_home));
++        if (pendingObservation(row, now, ticks, observeGroup, timeoutMs, pendingAges).childrenUnresolved && row.codex_home) blockedCodexHomes.add(homeKey(row.codex_home));
+       }
+       recordSkippedTeams(roster.skipped ?? []);
+       const seats = [...roster.seats];
+@@ -611,6 +630,7 @@ export function createCodexQueueChannel({
            // Logged once, then dropped: a renamed or departed seat is not kept as a
            // stale row under its old name until agmsgd restarts (#2050).
            seatPoller.changeState(key, () => saveSeat(book, { seat: key, state: "unaddressable", reason: "seat_registration_missing" }));
@@ -185,7 +348,7 @@ index a66487c..ddf6293 100644
            book.delete(key);
          }
        }
-@@ -639,7 +646,7 @@ export function createCodexQueueChannel({
+@@ -639,7 +659,7 @@ export function createCodexQueueChannel({
    return {
      name: 'codex',
      seatKind: 'codex',
@@ -196,22 +359,34 @@ index a66487c..ddf6293 100644
      async stop() {
 diff --git a/scripts/daemon/channels/inbox-guard.mjs b/scripts/daemon/channels/inbox-guard.mjs
 new file mode 100644
-index 0000000..5e63011
+index 0000000..4e3c05d
 --- /dev/null
 +++ b/scripts/daemon/channels/inbox-guard.mjs
-@@ -0,0 +1,41 @@
+@@ -0,0 +1,53 @@
 +// One outstanding wakeup per destination, independent of the monitor.
 +// The durable notification cursor changes only after the usual transport receipt.
 +// A lost wakeup must not hide later work indefinitely.
 +export const MAX_HOLD_MS = 180_000;
 +
-+export function createInboxGuard(now) {
++export function createInboxGuard(now, ticks) {
++  const retries = new Map();
 +  const rows = new Map();
 +  return {
++    uncertain(seat, target, cursor) {
++      retries.set(seat, { target, cursor, until: ticks() + 30_000 });
++    },
++    cooling(seat, target, cursor, unread) {
++      const retry = retries.get(seat);
++      if (!retry) return false;
++      if (unread && retry.target === target && retry.cursor === cursor && ticks() < retry.until) return true;
++      retries.delete(seat);
++      return false;
++    },
 +    accepted(seat, target, cursor) {
++      retries.delete(seat);
 +      const old = rows.get(seat);
 +      const count = old?.target === target ? old.count : 0;
-+      rows.set(seat, { target, cursor, at: now(), count, last: count ? old.last : null, holding: false });
++      rows.set(seat, { target, cursor, at: ticks(), count, last: count ? old.last : null, holding: false });
 +    },
 +    hold(seat, target, cursor, snapshot) {
 +      const row = rows.get(seat);
@@ -220,7 +395,7 @@ index 0000000..5e63011
 +        rows.delete(seat);
 +        return false;
 +      }
-+      const elapsed = now() - row.at;
++      const elapsed = ticks() - row.at;
 +      const hold = snapshot.unread && snapshot.previousUnread === true && elapsed >= 0 && elapsed < MAX_HOLD_MS;
 +      if (hold && !row.holding) {
 +        row.count++;
@@ -229,7 +404,7 @@ index 0000000..5e63011
 +      row.holding = hold;
 +      return hold;
 +    },
-+    forget(seat) { rows.delete(seat); },
++    forget(seat) { rows.delete(seat); retries.delete(seat); },
 +    report(snapshot) {
 +      return { ...snapshot, seats: snapshot.seats.map(item => {
 +        const row = rows.get(item.seat);
@@ -242,10 +417,41 @@ index 0000000..5e63011
 +  };
 +}
 diff --git a/tests/agmsgd_claude_code_queue.test.mjs b/tests/agmsgd_claude_code_queue.test.mjs
-index b57dde3..1b65f25 100644
+index b57dde3..43464b0 100644
 --- a/tests/agmsgd_claude_code_queue.test.mjs
 +++ b/tests/agmsgd_claude_code_queue.test.mjs
-@@ -468,10 +468,29 @@ test('real unread snapshots suppress already-notified messages without marking t
+@@ -46,6 +46,7 @@ function channelFixture(t, hostPlatform = 'linux') {
+   const state = { session: 'sess-1', socket: '/tmp/cc-socks/1.sock', sent: 0, sequence: 1, hours: 0, alive: { state: 'ok' } };
+   const options = {
+     db, installRoot: root, expectedOpGen: 1, env: { AGMSG_STORAGE_PATH: root },
++    ticks: () => state.hours * 3_600_000,
+     now: () => Date.UTC(2026, 9, 14) + state.hours * 3_600_000,
+     log: () => {},
+     listSeats: () => ({ state: 'ok', seats: [{ team: 'test', agent: 'alice', teamConfig: { agents: { alice: { registrations: [{ type: 'claude-code', project: root }] } } } }] }),
+@@ -292,7 +293,7 @@ test('Windows: a seat is no longer blocked as unsupported', async (t) => {
+ });
+ 
+ for (const reason of ['socket_error:ENOENT', 'messaging_socket_missing', 'connect_failed', 'socket_write_error:EPIPE', 'send_timeout', 'socket_error:ECONNREFUSED']) {
+-  test(`send failure records its reason; a non-missing failure retries the same socket on the next poll: ${reason}`, async (t) => {
++  test(`send failure records its reason and retries according to delivery certainty: ${reason}`, async (t) => {
+     const { db, state } = channelFixture(t, 'win32');
+     let calls = 0;
+     const channel = createClaudeCodeQueueChannel({ ...state.options, send: async () => ++calls === 1 ? { state: 'failed', reason } : { state: 'sent' } });
+@@ -308,6 +309,13 @@ for (const reason of ['socket_error:ENOENT', 'messaging_socket_missing', 'connec
+       await channel.stop();
+       return;
+     }
++    if (reason === 'send_timeout' || reason.startsWith('socket_write_error:')) {
++      state.hours = 29 / 3600;
++      await channel.pollOnce();
++      assert.equal(calls, 1);
++      assert.equal(seatBrief(channel).reason, 'delivery_result_unknown_retry_wait');
++      state.hours = 30 / 3600;
++    }
+     await channel.pollOnce();
+     assert.equal(calls, 2, 'the same path is retried without a new destination record');
+     assert.deepEqual(db.prepare('SELECT state FROM beta_claude_queue ORDER BY id').all().map((row) => row.state), ['expired', 'confirmed']);
+@@ -468,10 +476,29 @@ test('real unread snapshots suppress already-notified messages without marking t
    assert.equal(state.sent, 1);
    store.exec("INSERT INTO events (id,type,team,to_agent) VALUES ('second','message_sent','test','alice');");
    await channel.pollOnce();
@@ -276,10 +482,99 @@ index b57dde3..1b65f25 100644
    await channel.stop();
  });
  
+@@ -672,7 +699,8 @@ function missingSocketFixture(t, lookup, socketAlive = null, alive = () => true)
+   state.minutes = 0;
+   const options = {
+     ...state.options,
+-    now: () => Date.UTC(2026, 9, 14) + state.minutes * 60_000,
++    ticks: () => state.minutes * 60_000,
++    now: () => Date.UTC(2026, 9, 14) - state.minutes * 60_000,
+     socketAlive: socketAlive ?? ((p) => (p === state.socket ? { state: 'unreadable', reason: 'messaging_socket_missing' } : { state: 'ok' })),
+     lookupSession: async (args) => { calls.lookups += 1; calls.args = args; return lookup(state); },
+     alive,
+@@ -826,7 +854,8 @@ function windowsPipeFixture(t, lookup) {
+   const live = '\\\\.\\pipe\\LOCAL\\cc-msg-new';
+   const channel = createClaudeCodeQueueChannel({
+     ...state.options,
+-    now: () => Date.UTC(2026, 10, 25) + state.minutes * 60_000,
++    ticks: () => state.minutes * 60_000,
++    now: () => Date.UTC(2026, 10, 25) - state.minutes * 60_000,
+     socketAlive: () => ({ state: 'ok' }),
+     lookupSession: async (args) => { calls.lookups += 1; calls.args = args; return lookup(live); },
+     send: async (args) => {
+@@ -882,7 +911,8 @@ test('Windows: a pipe that comes back under the same name is used again within a
+   let first = true;
+   const revived = createClaudeCodeQueueChannel({
+     ...state.options,
+-    now: () => Date.UTC(2026, 10, 25) + state.minutes * 60_000,
++    ticks: () => state.minutes * 60_000,
++    now: () => Date.UTC(2026, 10, 25) - state.minutes * 60_000,
+     socketAlive: () => ({ state: 'ok' }),
+     lookupSession: async () => ({ state: 'unknown', reason: 'sessions_dir_missing' }),
+     send: async (args) => { calls.sends.push(args.socketPath); if (first) { first = false; return { state: 'failed', reason: 'socket_error:ENOENT' }; } return { state: 'sent' }; },
+@@ -898,3 +928,40 @@ test('Windows: a pipe that comes back under the same name is used again within a
+   assert.deepEqual(seatBrief(revived), { state: 'addressable', reason: '' });
+   await revived.stop();
+ });
++
++test('guard expires on elapsed time even when wall time rolls back', async (t) => {
++  const { state } = channelFixture(t);
++  let elapsed = 0;
++  const channel = createClaudeCodeQueueChannel({ ...state.options, ticks: () => elapsed,
++    readSnapshot: (...args) => ({ ...state.options.readSnapshot(...args), previousUnread: true }) });
++  t.after(() => channel.stop());
++  await channel.pollOnce();
++  state.sequence++;
++  state.hours = -1;
++  elapsed = 179999;
++  await channel.pollOnce();
++  assert.equal(state.sent, 1);
++  elapsed++;
++  state.hours = 0;
++  await channel.pollOnce();
++  assert.equal(state.sent, 2);
++});
++
++test('receipt storage failure after sending does not cause rapid retries', async (t) => {
++  let calls = 0, elapsed = 0;
++  const { db, state } = channelFixture(t);
++  const channel = createClaudeCodeQueueChannel({ ...state.options,
++    ticks: () => elapsed, send: async () => { calls++; return { state: 'sent' }; } });
++  t.after(() => channel.stop());
++  db.exec(`CREATE TEMP TRIGGER fail_receipt BEFORE UPDATE ON beta_claude_queue WHEN NEW.state='confirmed'
++    BEGIN SELECT RAISE(ABORT, 'receipt storage failed'); END`);
++  await channel.pollOnce();
++  assert.equal(calls, 1);
++  db.exec('DROP TRIGGER fail_receipt');
++  elapsed = 1000;
++  await channel.pollOnce();
++  assert.equal(calls, 1);
++  elapsed = 30000;
++  await channel.pollOnce();
++  assert.equal(calls, 2);
++});
 diff --git a/tests/agmsgd_codex_queue.test.mjs b/tests/agmsgd_codex_queue.test.mjs
-index cdb9fc0..3bc3143 100644
+index cdb9fc0..d1ebcd2 100644
 --- a/tests/agmsgd_codex_queue.test.mjs
 +++ b/tests/agmsgd_codex_queue.test.mjs
+@@ -185,7 +185,7 @@ test('a live unwitnessed Windows child expires after its maximum lifetime and pe
+   let clock = Date.parse('2026-10-23T00:00:00Z');
+   let nudges = 0;
+   const channel = createCodexQueueChannel({
+-    ...options, now: () => clock, timeoutMs: 100, hostPlatform: 'win32',
++    ...options, now: () => 2 * Date.parse('2026-10-23T00:00:00Z') - clock, ticks: () => clock, timeoutMs: 100, hostPlatform: 'win32',
+     executable: process.execPath,
+     windowsGate: () => ({ state: 'ok', executable: process.execPath }),
+     captureGroup: pid => ({ state: 'unreadable', reason: 'child_start_witness_unavailable', pgid: pid }),
+@@ -224,7 +224,7 @@ for (const scenario of [
+     let clock = Date.parse('2026-10-23T00:00:00Z');
+     let nudges = 0;
+     const channel = createCodexQueueChannel({
+-      ...options, now: () => clock, timeoutMs: 100, hostPlatform: scenario.platform,
++      ...options, now: () => clock, ticks: () => clock, timeoutMs: 100, hostPlatform: scenario.platform,
+       executable: process.execPath,
+       windowsGate: () => ({ state: 'ok', executable: process.execPath }),
+       captureGroup: () => scenario.children,
 @@ -521,6 +521,21 @@ test('Codex channel advances accepted snapshots while reserving only active writ
  
    await channel.pollOnce();
@@ -302,3 +597,86 @@ index cdb9fc0..3bc3143 100644
    await channel.stop();
  
    const windowsChannel = createCodexQueueChannel({
+@@ -767,7 +782,7 @@ for (const platform of ['linux', 'darwin', 'win32']) {
+       db.prepare(`INSERT INTO beta_codex_queue (seat,codex_home,thread,up_to,nonce,state,children,created_at)
+         VALUES (?,?,?,?,?,'pending',?,?)`).run('["test","alice"]', options.readSession().record.codex_home, thread, '{}', 'old', children, new Date(clock).toISOString());
+       const channel = createCodexQueueChannel({ ...options, executable: process.execPath, hostPlatform: platform,
+-        windowsGate: () => ({ state: 'ok', executable: process.execPath }), timeoutMs: 100, now: () => clock,
++        windowsGate: () => ({ state: 'ok', executable: process.execPath }), timeoutMs: 100, now: () => clock, ticks: () => clock,
+         observeGroup: () => ({ state: 'unreadable', reason: 'child_group_leader_reused' }),
+         queue: async request => { calls++; request.onChildStart(4242); return { kind: 'queued', queueItemId: itemId }; },
+       });
+@@ -786,15 +801,18 @@ for (const platform of ['linux', 'darwin', 'win32']) {
+ }
+ 
+ for (const failure of [{ kind: 'failed', reason: 'queue_exit_1' }, { kind: 'failed', reason: 'queue_output_unrecognized' }, { kind: 'timeout' }, { kind: 'failed', reason: 'child_record_failed' }]) {
+-  test(`a queue failure is visible and retries next poll: ${failure.reason ?? failure.kind}`, async (t) => {
++  test(`a started queue failure is visible and retries after cooldown: ${failure.reason ?? failure.kind}`, async (t) => {
+     const { db, options } = executableFixture(t);
+-    let calls = 0;
+-    const channel = createCodexQueueChannel({ ...options, executable: process.execPath,
++    let calls = 0, elapsed = 0;
++    const channel = createCodexQueueChannel({ ...options, executable: process.execPath, ticks: () => elapsed,
+       queue: async request => { calls++; request.onChildStart(4242); return failure; },
+     });
+     await channel.pollOnce();
+     assert.match(channel.seats().seats[0].reason, new RegExp(failure.reason ?? failure.kind));
+     await channel.pollOnce();
++    assert.equal(calls, 1);
++    elapsed = 30000;
++    await channel.pollOnce();
+     assert.equal(calls, 2);
+     await channel.stop();
+   });
+@@ -1030,3 +1048,51 @@ test('one unusable team is skipped alone: the other teams are still polled and t
+   assert.equal(after.some((seat) => seat[0] === 'broken' && seat[1] === ''), false, 'the reason goes away once the team is readable');
+   await channel.stop();
+ });
++
++test('guard delays ambiguous queue retries without advancing the cursor', async (t) => {
++  const { options } = executableFixture(t);
++  let count = 0, elapsed = 0;
++  const channel = createCodexQueueChannel({ ...options, executable: process.execPath,
++    ticks: () => elapsed, now: () => 1000000 - elapsed,
++    readSnapshot: (_s, _t, _a, cursor) => ({ state: 'ok', unread: !cursor, upTo: '{"eventSeq":1,"legacyId":0}' }),
++    queue: async request => {
++      request.onChildStart(4242);
++      return ++count === 1 ? { kind: 'timeout' } : { kind: 'queued', queueItemId: itemId };
++    } });
++  t.after(() => channel.stop());
++  await channel.pollOnce();
++  elapsed = 29999;
++  await channel.pollOnce();
++  assert.equal(count, 1);
++  assert.equal(seatBrief(channel).reason, 'delivery_result_unknown_retry_wait');
++  elapsed++;
++  await channel.pollOnce();
++  assert.equal(count, 2);
++  elapsed += 30000;
++  await channel.pollOnce();
++  assert.equal(count, 2);
++});
++
++test('receipt storage failure after sending does not cause rapid retries', async (t) => {
++  let calls = 0, elapsed = 0;
++  const { db, options } = executableFixture(t);
++  const channel = createCodexQueueChannel({ ...options, executable: process.execPath,
++    ticks: () => elapsed, queue: async request => {
++      calls++;
++      request.onChildStart(4242);
++      return { kind: 'queued', queueItemId: itemId };
++    } });
++  t.after(() => channel.stop());
++  db.exec(`CREATE TEMP TRIGGER fail_receipt BEFORE UPDATE ON beta_codex_queue WHEN NEW.queue_item_id IS NOT NULL
++    BEGIN SELECT RAISE(ABORT, 'receipt storage failed'); END`);
++  await channel.pollOnce();
++  assert.equal(calls, 1);
++  db.exec('DROP TRIGGER fail_receipt');
++  elapsed = 1000;
++  await channel.pollOnce();
++  await channel.pollOnce();
++  assert.equal(calls, 1);
++  elapsed = 30000;
++  await channel.pollOnce();
++  assert.equal(calls, 2);
++});
