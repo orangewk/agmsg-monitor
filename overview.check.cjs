@@ -5,8 +5,8 @@ const {once}=require('node:events')
 
 test('paired overview uses real HTTP in an opaque sandbox and clears on revocation',async t=>{
  const {bridge}=await import('./bridge.mts')
- const serve=bridge()
- let offline=true
+ let serve=bridge(),legacy=false,legacyClaim=false
+ let offline=true, lostToken, recovered=false
  const listen=async handler=>{
    const s=http.createServer(handler).listen(0,'127.0.0.1')
    await once(s,'listening')
@@ -18,6 +18,25 @@ test('paired overview uses real HTTP in an opaque sandbox and clears on revocati
    if(req.headers.origin===api)req.headers.origin='http://127.0.0.1:19580'
    if(req.url==='/')return res.end('<!doctype html><html>PC</html>')
    if(offline && req.url==='/bridge/request')return res.destroy()
+   if(legacy && req.url==='/bridge/request' && req.method==='POST'){
+     const end=res.end.bind(res)
+     res.end=body=>{
+       const {number,claim}=JSON.parse(body)
+       return end(JSON.stringify({number,claim}))
+     }
+   }
+   if(legacy && req.url==='/bridge/claim' && req.method==='POST'){
+     legacyClaim=/^Bearer [A-Za-z0-9_-]{32}$/.test(req.headers.authorization)
+   }
+   if(!legacy && req.url==='/bridge/claim' && req.method==='POST'){
+     const end=res.end.bind(res)
+     res.end=body=>{
+       const token=body&&JSON.parse(body).token
+       if(token&&!lostToken){lostToken=token;return res.destroy()}
+       if(token)recovered=token===lostToken
+       return end(body)
+     }
+   }
    serve(req,res,async()=>({at:Date.now(),groups:[
      {team:'orchard',requests:2,messages:3,members:2,unread:0,flags:1},
      {team:'river',requests:'missing',messages:null,members:0,unread:null,flags:null}
@@ -90,8 +109,16 @@ test('paired overview uses real HTTP in an opaque sandbox and clears on revocati
  assert.equal(await f.locator('article').count(),0)
  await tray('allow',entry.decision)
  await f.getByText('orchard').waitFor()
+ assert.ok(lostToken && recovered)
  assert.equal(await f.locator('#number').textContent(),'')
  await post('revoke')
  await f.locator('#refresh').click()
  await f.getByText(/期限切れ/).waitFor()
+ legacy=true
+ serve=bridge()
+ await f.locator('#request').click()
+ await f.locator('#number').waitFor()
+ await tray('allow',(await tray('pending')).decision)
+ await f.getByText('orchard').waitFor()
+ assert.equal(legacyClaim,true)
 })

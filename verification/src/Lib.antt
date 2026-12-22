@@ -1,0 +1,116 @@
+from Prim.Native.Nat use ℕ, max, min, ◌+◌, ◌≤◌, ◌<◌
+from std.Path use refl, ◌≡◌
+
+-- Elapsed ticks are monotone. Wall readings can move in either direction.
+advance : ℕ → ℕ → ℕ → ℕ
+advance previous elapsed wall = max (previous + elapsed) wall
+
+expired-stays-expired : (deadline previous elapsed wall : ℕ) →
+  deadline ≤ previous → deadline ≤ advance previous elapsed wall
+unfolding advance
+expired-stays-expired deadline previous elapsed wall h = omega
+
+elapsed-counts : (previous elapsed wall : ℕ) →
+  previous + elapsed ≤ advance previous elapsed wall
+unfolding advance
+elapsed-counts previous elapsed wall = omega
+
+-- Old wall-only check: at the deadline, then a one-second rollback.
+wall-counterexample : 119000 < 120000
+wall-counterexample = omega
+
+data Phase : Type 0 where
+  waiting : Phase
+  approved : Phase
+  delivered : ℕ → Phase
+  closed : Phase
+
+data Credential : Type 0 where
+  same : Credential
+  other : Credential
+
+data Result : Type 0 where
+  denied : Result
+  issue : ℕ → Result
+  recover : ℕ → Result
+
+-- One slot for a single request. The active session is implicit in delivered.
+-- The boundary validates the claim, client nonce and deadlines.
+redeem : Phase → Credential → ℕ → Result
+redeem waiting k fresh = denied
+redeem approved same fresh = issue fresh
+redeem approved other fresh = denied
+redeem (delivered old) same fresh = recover old
+redeem (delivered old) other fresh = denied
+redeem closed k fresh = denied
+
+wrong-key : (s : Phase) (fresh : ℕ) → redeem s other fresh ≡ denied
+unfolding redeem
+wrong-key waiting fresh = refl
+wrong-key approved fresh = refl
+wrong-key (delivered old) fresh = refl
+wrong-key closed fresh = refl
+
+no-approval : (k : Credential) (fresh : ℕ) → redeem waiting k fresh ≡ denied
+unfolding redeem
+no-approval k fresh = refl
+
+after : Phase → Result → Phase
+after s denied = s
+after s (issue n) = delivered n
+after s (recover n) = s
+
+retry : Phase → ℕ → ℕ → Result
+retry s a b = redeem (after s (redeem s same a)) same b
+
+first-issue : (a : ℕ) → redeem approved same a ≡ issue a
+unfolding redeem
+first-issue a = refl
+
+retry-after-loss : (a b : ℕ) → retry approved a b ≡ recover a
+unfolding retry after redeem
+retry-after-loss a b = refl
+
+stable : (old fresh : ℕ) (k : Credential) →
+  after (delivered old) (redeem (delivered old) k fresh) ≡ delivered old
+unfolding after redeem
+stable old fresh same = refl
+stable old fresh other = refl
+
+invalidated : (k : Credential) (fresh : ℕ) → redeem closed k fresh ≡ denied
+unfolding redeem
+invalidated k fresh = refl
+
+limit : ℕ → ℕ → ℕ
+limit issued deadline = min (issued + 20000) deadline
+
+inside-window : (issued deadline t : ℕ) →
+  t < limit issued deadline → t < issued + 20000
+unfolding limit
+inside-window issued deadline t h = omega
+
+inside-original : (issued deadline t : ℕ) →
+  t < limit issued deadline → t < deadline
+unfolding limit
+inside-original issued deadline t h = omega
+
+data Stop : Type 0 where
+  read : Stop
+  cancel : Stop
+  revoke : Stop
+  restart : Stop
+  replace : Stop
+  timeout : Stop
+
+stop : Stop → Phase → Phase
+stop reason s = closed
+
+no-recovery : (reason : Stop) (s : Phase) (k : Credential) (fresh : ℕ) →
+  redeem (stop reason s) k fresh ≡ denied
+unfolding stop
+no-recovery reason s k fresh = invalidated k fresh
+
+-- The old one-shot handler cleared the slot even when the reply was lost.
+old-loss : (a b : ℕ) → redeem closed same b ≡ denied
+unfolding redeem
+old-loss a b = refl

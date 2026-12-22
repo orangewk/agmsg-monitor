@@ -83,12 +83,23 @@ async function compare(){
   try{
     const result=await send('request','request','POST',controller)
     if(pending!==controller) return
+    const nonce=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')
+    const key=result.retry===true?result.claim+'.'+nonce:result.claim
+    let failures=0
     challenge=result
     render()
     while(pending===controller){
       await new Promise(resolve=>setTimeout(resolve,1500))
       if(pending!==controller) return
-      const session=await send('claim',result.claim,'POST',controller)
+      let session
+      try{
+        session=await send('claim',key,'POST',controller)
+        failures=0
+      }catch(error){
+        if(pending!==controller) return
+        if(!result.retry||typeof error==='number'||++failures>2) throw error
+        continue
+      }
       if(pending!==controller||session.waiting) continue
       token=session.token
       challenge=pending=undefined

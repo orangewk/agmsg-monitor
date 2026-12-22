@@ -57,3 +57,8 @@
 !Install-Monitor.ps1
 !Install-Monitor.cmd
 !docs/permissions.md
+!verification/
+!verification/README.md
+!verification/antt-project.json
+!verification/src/
+!verification/src/Lib.antt
