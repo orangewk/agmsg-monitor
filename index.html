@@ -1145,7 +1145,7 @@ async function readCalls(){
   reading=true
   const start=revision
   try{
-    const result=await fetch('/calls',{headers:{'X-Monitor':'1'},signal:AbortSignal.timeout(45000)})
+    const result=await fetch('/calls',{headers:{'X-Monitor':'1'},signal:AbortSignal.timeout(150000)})
     if(!result.ok) throw Error()
     const data=await result.json()
     if(start!==revision) return
