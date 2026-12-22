@@ -87,13 +87,26 @@ test('mobile requests, undo, status failures and layout',async()=>{
  data['/calls']={items:[],failed:[team],missing:[]}
  await p.evaluate(()=>readCalls())
  assert.match(await p.locator('#callStatus').textContent(),/取得失敗/)
+ assert.match(await p.locator('#decisions').textContent(),/^3\/1\*/)
  data['/calls']={items:[],failed:[],missing:[team]}
  await p.evaluate(()=>readCalls())
  assert.match(await p.locator('#callStatus').textContent(),/未登録/)
  assert.match(await p.locator('#decisions').textContent(),/^—\/1/)
+ await p.evaluate(()=>{snapshot.teams.push('unavailable')})
+ data['/calls']={items:[],failed:['unavailable'],missing:[]}
+ await p.evaluate(()=>readCalls())
+ assert.match(await p.locator('#decisions').textContent(),/^—\/1\*/)
+ assert.match(await p.locator('#actionCount').textContent(),/依頼 —/)
+ await p.evaluate(()=>{snapshot.teams.pop();snapshot.daemon.seats[0].inboxScan.decisions.pending=undefined;showDecisions()})
+ assert.equal(await p.locator('#decisions').textContent(),'—/0*')
+ await p.evaluate(()=>{snapshot.daemon.seats[0].inboxScan.partial=true;showDecisions()})
+ assert.equal(await p.locator('#decisions').textContent(),'—/—*')
  delete data['/calls']
  await p.evaluate(()=>readCalls())
  assert.match(await p.locator('#actionStatus').textContent(),/取得できません/)
+ data['/flow'].groups[0].messages=null
+ await p.evaluate(()=>loadSky())
+ assert.match(await p.locator('#flowTitle').textContent(),/詰まり候補 —/)
  data['/flow'].groups[0].unread=null
  await p.evaluate(()=>loadSky())
  assert.match(await p.locator('#flowTitle').textContent(),/未読 —/)

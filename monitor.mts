@@ -9,7 +9,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { codexFile, inspectInbox } from './empty-inbox.mts'
 import { unseenThreads,integration } from './tracking.mts'
-import { callEvidence, type Decisions } from './decisions.mts'
+import { callEvidence, uniqueEvidence, type Decisions } from './decisions.mts'
 import { findFlags } from './agmsg-monitor/flow.mts'
 
 const host = '127.0.0.1'
@@ -331,15 +331,19 @@ function calls(){
 }
 const decisionTag=/^\s*(?:【(判断|承認|質問|相談|依頼|確認)】|(?!【(?:完了|報告|異常)】)[\s\S]*[？?]\s*$)/
 const serveBridge=bridge()
+function progressFor(items:Call[]){
+  return uniqueEvidence(items.filter(item=>decisionTag.test(item.body)),evidenceFor)
+}
 async function summary(){
   const now=Date.now()
   await refreshTeams(now)
   const [flow,records]=await Promise.all([teamFlow(now),calls()])
+  const progress=progressFor(records.items)
   return {at:flow.at,groups:flow.groups.map(g=>({
     team:g.team,members:g.members?.length??null,messages:g.messages?.length??null,
     unread:g.unread, flags:g.unread===null||g.messages===null?null:g.flags.length,
     requests:records.failed.includes(g.team)?'failed':records.missing.includes(g.team)?'missing':
-      records.items.filter(c=>c.team===g.team&&!answered.has(c.key)&&!evidenceFor(c)&&decisionTag.test(c.body)).length
+      records.items.filter(c=>c.team===g.team&&!answered.has(c.key)&&!progress.has(c.key)&&decisionTag.test(c.body)).length
   }))}
 }
 const handle: RequestListener = async (req, res) => {
@@ -384,8 +388,9 @@ const handle: RequestListener = async (req, res) => {
     }
     if (req.url === '/calls') {
       const result = await calls()
+      const progress=progressFor(result.items)
       const items = await Promise.all(result.items.map(async item=>{
-        const evidence=evidenceFor(item)
+        const evidence=progress.get(item.key)
         const integrated=evidence?await integration(evidence.refs,Date.parse(item.at),settings.projects):undefined
         return {...item,done:answered.has(item.key),evidence:evidence&&{...evidence,integrated}}
       }))

@@ -623,10 +623,13 @@ function showFlow(){
   if(key!==flowKey) byId('flow').open=waits.length>0
   flowKey=key
   byId('flow').classList.toggle('active',!!waits.length)
-  const unread=groups.some(g=>Number.isFinite(g.unread))?groups.reduce((n,g)=>n+(g.unread||0),0):'—'
+  const unreadTotal=groups.reduce((n,g)=>n+(g.unread||0),0)
+  const unread=unreadTotal||(!flowError&&groups.length&&groups.every(g=>Number.isFinite(g.unread))&&
+    snapshot?.teams.every(team=>groups.some(g=>g.team===team))?0:'—')
   const mark=flowError||failed.length?'*':''
-  byId('stuck').textContent=flowData?(stalled||unread!=='—'?stalled:'—')+mark:flowError?'—':'…'
-  byId('flowTitle').textContent=flowData?'詰まり候補 '+(stalled||unread!=='—'?stalled:'—')+' 件'+(active.length?' · 送信あり '+active.length+' 人':'')+'　未読 '+unread+' 通'+(mark?' · 一部未確認':''):flowError?'詰まりの取得に失敗':'全チームの未読と返信を確認中…'
+  const stallCount=stalled||(!mark&&unread!=='—'?0:'—')
+  byId('stuck').textContent=flowData?String(stallCount)+mark:flowError?'—':'…'
+  byId('flowTitle').textContent=flowData?'詰まり候補 '+stallCount+' 件'+(active.length?' · 送信あり '+active.length+' 人':'')+'　未読 '+unread+' 通'+(mark?' · 一部未確認':''):flowError?'詰まりの取得に失敗':'全チームの未読と返信を確認中…'
   waits.sort((a,b)=>Number(!!a.active)-Number(!!b.active))
   byId('flowList').replaceChildren(...waits.slice(0,3).map(flagRow))
   byId('extraFlags').hidden=waits.length<=3
@@ -1056,14 +1059,14 @@ function showDecisions(){
   byId('coverage').textContent=(missing.length?'取得不可　'+missing.join('、')+'。':'')+(partialSeats.length?'一部のみ　'+partialSeats.join('、')+'。':'')+
     '直近24時間に更新された未アーカイブのCodexアプリ・CLI会話のうち、現在の通知先で確認できない件数を対象外としています。未登録のClaude会話と別掲示板は集計外です。各チームの交信は直近100通。会話の冒頭を含まないもの '+limited+' 件。'
   const total=requests.length+inferred.length
-  const explicit=callsLoaded&&(callsCovered||requests.length)?requests.length:'—'
-  const estimated=visible.length&&(!visible.every(s=>s.inboxScan.partial)||inferred.length)?inferred.length:'—'
+  const explicit=requests.length||(callsLoaded&&callsCovered&&!callPartial?0:'—')
+  const estimated=inferred.length||(partial?'—':0)
   const mark=partial||callPartial||!callsLoaded?'*':''
   byId('decisions').textContent=explicit+'/'+estimated+mark
   byId('actionCount').textContent='依頼 '+explicit+' · 推定 '+estimated
   byId('actionStatus').textContent='会話 '+visible.length+'/'+seats.length+' 件を取得'+(partial?'（一部未確認）':'')+
     (callsFailed?' · 直接の依頼を取得できません'+(callsLoaded?'（前回分）':''):!callsLoaded?' · 直接の依頼を確認中':callPartial?' · 直接の依頼に未確認あり':'')+
-    (total?(requests.length&&inferred.length?'。同じ案件が両方に出ることがあります。':'。'):'。'+(mark?'確認できた範囲で候補なし。':'候補なし。'))
+    (total?(requests.length&&inferred.length?'。同じ案件が両方に出ることがあります。':'。'):'。'+(mark?'未確認の範囲があります。':'候補なし。'))
   const log=byId('actionLog')
   log.hidden=!recent.length
   byId('actionHistory').replaceChildren(...recent.sort((a,b)=>b.action-a.action).map(item=>{

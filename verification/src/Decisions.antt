@@ -39,11 +39,15 @@ decide q a r auto unique yes = handled
 decide q a r yes unique no = waiting
 decide q a r no no no = waiting
 decide q a unrelated no yes no = waiting
-decide q a target no yes no = expected q a
+decide unrelated a target no yes no = waiting
+decide target unrelated target no yes no = waiting
+decide target target target no yes no = progress
 
 independence : (q a : Topic) → decide q a target no yes no ≡ expected q a
-unfolding decide
-independence q a = refl
+unfolding decide expected
+independence unrelated a = refl
+independence target unrelated = refl
+independence target target = refl
 
 wrong-answer : (q : Topic) → decide q unrelated target no yes no ≡ waiting
 unfolding decide expected

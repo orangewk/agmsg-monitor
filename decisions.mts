@@ -25,13 +25,26 @@ function request(text:string,at:number):Request|undefined {
   return {at,reason,refs:refs.slice(0,3)}
 }
 
-type Evidence={at:number,reply:number,action:number,refs:string[],report:string,question:string,asked:number}
+type Evidence={subjects:Subject[],at:number,reply:number,action:number,refs:string[],report:string,question:string,asked:number}
 // Text used for matching must never be serialized to a client.
 const evidence=new WeakMap<Decisions,Evidence[]>()
 const refsOf=(s:string)=>[...new Set(s.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*\b|\bPR\s*#\d+/gi)??[])].slice(0,3)
 function sameRef(a:string,b:string){
   if(a.startsWith('https')&&b.startsWith('https')) return a.toLowerCase()===b.toLowerCase()
   return a.match(/\d+$/)?.[0]===b.match(/\d+$/)?.[0]
+}
+type Subject={refs:string[],merge:boolean,deploy:boolean}
+function subject(text:string,refs=refsOf(text)):Subject{
+  const words=text.replace(/https?:\/\/\S+/g,'')
+  return {refs,merge:/マージ|統合|\bmerge(?:d)?\b/i.test(words),
+    deploy:/配備|デプロイ|リリース|公開|\b(?:deploy|release|publish)(?:ed)?\b/i.test(words)}
+}
+// A short PR number must not join two distinct repository URLs.
+// Mixed operations or multiple PRs need human review.
+function consistent(...subjects:Subject[]){
+  const refs=subjects.flatMap(s=>s.refs)
+  return !(subjects.some(s=>s.merge)&&subjects.some(s=>s.deploy)) &&
+    refs.every((a,i)=>refs.slice(i+1).every(b=>sameRef(a,b)))
 }
 function overlap(a:string,b:string){
   const terms=a.replace(/https?:\/\/\S+|【.*?】|PR\s*#\d+|お願い|確認|変更|判断|実装|推奨|承認|回答|マージ|対応|採用|反映|完了|進め/g,' ').match(/[一-龥ァ-ヶー]{2,}|[a-zA-Z]{4,}/g)??[]
@@ -40,13 +53,35 @@ function overlap(a:string,b:string){
 export function callEvidence(state:Decisions|undefined,at:number,body:string){
   if(!state) return
   const refs=refsOf(body)
+  const target=subject(body,refs)
   for(const e of evidence.get(state)??[]){
     if(e.reply<=at||Math.abs(e.asked-at)>600000) continue
+    if(!consistent(...e.subjects,target)) continue
     const match=refs.some(a=>e.refs.some(b=>sameRef(a,b)))
     if(refs.length&&e.refs.length&&!match) continue
     if(!match&&(!overlap(body,e.question)||!overlap(body,e.report))) continue
     return {at:e.at,reply:e.reply,action:e.action,refs:e.refs}
   }
+}
+// An observation cannot resolve multiple distinct request keys.
+export function uniqueEvidence<T extends {key:string,team:string,from:string}>(
+  items:T[], lookup:(item:T)=>ReturnType<typeof callEvidence>
+){
+  const matches=new Map<string,NonNullable<ReturnType<typeof callEvidence>>>()
+  const owners=new Map<string,string|null>()
+  for(const item of items){
+    const e=lookup(item)
+    if(!e) continue
+    const id=JSON.stringify([item.team,item.from,e.reply,e.action,e.at])
+    const owner=owners.get(id)
+    if(owner===null) continue
+    if(owner!==undefined && owner!==item.key){
+      matches.delete(owner)
+      owners.set(id,null)
+    }
+    else {owners.set(id,item.key);matches.set(item.key,e)}
+  }
+  return matches
 }
 function block(text:string,at:number){
   const line=text.split(/\n|。/).find(s=>/マージ(?:は|を)?(?:一旦)?保留|マージを見送り|(?:停止中|保留中|中断中|待ち|待っています)(?:です|となります)?[！!\s]*$/.test(s))
@@ -62,12 +97,15 @@ function block(text:string,at:number){
     /(?:原稿|他担当|担当者|レビュー|他チーム)(?:の返事|の回答|の完了)?待ち/.test(text)?'他担当待ち':''
   if(reason&&!/待ち(?:では|は)ありません|保留(?:を)?解除/.test(text))return {reason,at,refs:local}
 }
-function affirmative(text:string){
+function humanText(text:string){
   let s=text.trim()
   const annotations=s.match(/<response-annotations>([\s\S]*?)<\/response-annotations>/)
   if(annotations){
-    try{s=JSON.parse(annotations[1]).map((a:{annotation:string})=>a.annotation).join(' ')}catch{return false}
+    try{s=JSON.parse(annotations[1]).map((a:{annotation:string})=>a.annotation).join(' ')}catch{return ''}
   }
+  return s
+}
+function affirmative(s:string){
   return !/[？?]|別件|しない|不要|まだ|保留|待って|どうやって|なぜ/.test(s)&&
     /^(?:はい|いいです|良い|よい|了解|推奨|ok\b|go\b|承認|お願いします|進めて|実施|そうして)|(?:してください|進めて|でGO|採用|承認します|でお願いします|でいい|でよい|お願いし|両方|マージして)/i.test(s)
 }
@@ -76,6 +114,7 @@ export function decisionTracker(){
   const state:Decisions={blocks}
   const reports:Evidence[]=[]
   evidence.set(state,reports)
+  let topic=subject(''),instruction=subject('')
   let latest=-Infinity,automatic=false,question='',asked=0,reply=0,action=0
   function observe(kind:'assistant'|'input'|'tool'|'automatic',at:number,text=''){
     if(at<latest) return
@@ -84,7 +123,9 @@ export function decisionTracker(){
     if(kind==='automatic'){automatic=true;reply=action=0;return}
     if(kind==='input'){
       automatic=false
-      reply=affirmative(text)?at:0
+      const input=humanText(text)
+      instruction=subject(input)
+      reply=pending&&at>pending.at&&affirmative(input)&&consistent(topic,instruction)?at:0
       action=0
       if(pending && reply>pending.at) state.pending={...pending,reply}
       return
@@ -101,9 +142,11 @@ export function decisionTracker(){
     const hold=block(prose,at)
     const refs=refsOf(prose)
     const completed=/(?:マージ|統合|反映|修正|実装|配備|完了|採用|解消|公開|再開|解除)(?:済み|しました|されました)/.test(prose)
+    const reportTopic=subject(prose,refs)
     if(!automatic&&completed&&action&&reply&&asked&&at>=action&&!next&&!hold&&
+      consistent(topic,instruction,reportTopic)&&
       (overlap(question,prose)||pending?.refs.some(a=>refs.some(b=>sameRef(a,b))))){
-      reports.push({at,reply,action,refs,report:prose.slice(0,2000),question,asked})
+      reports.push({at,reply,action,refs,subjects:[topic,instruction,reportTopic],report:prose.slice(0,2000),question,asked})
       action=reply=asked=0
     }
     if(!automatic&&completed){
@@ -114,13 +157,14 @@ export function decisionTracker(){
       }
     }
     if(hold&&!blocks.some(b=>b.reason===hold.reason&&b.refs.join()===hold.refs.join())) blocks.push(hold)
-    if(automatic&&!next) return
+    if(automatic&&(!next||pending)) return
     if(next){
       if(pending?.at===at) return
+      topic=subject(prose,next.refs)
       state.pending=next
       question=prose.slice(0,2000);asked=at
       reply=action=0;automatic=false
-    }else if(pending&&(!pending.refs.length||!refs.length||pending.refs.some(a=>refs.some(b=>sameRef(a,b))))&&
+    }else if(pending&&consistent(topic,reportTopic)&&
       (/取り下げ|判断不要|承認不要/.test(clean)||completed&&(pending.reply||overlap(question,clean)||pending.reason==='マージの判断'&&/マージ済み/.test(clean)))){
       state.pending=undefined
     }

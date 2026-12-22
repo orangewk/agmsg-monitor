@@ -123,3 +123,48 @@ test('appended records retain the original decision beyond the inbox window',asy
  const next=scanRecords([ask,codex(-10,'user','いくらかかる？')],'test','demo',tracker,1)
  assert.equal(summarize(next,now).decisions.pending?.reason,'予算の確認')
 })
+
+test('D1: only the matching question and human instruction can advance PR #42',async()=>{
+  const {callEvidence}=await import('./decisions.mts')
+  for(const q of [42,43]) for(const a of [42,43]){
+    const state=scanRecords([
+      codex(-40000,'assistant','PR #'+q+' の音声をマージしてよいですか？'),
+      codex(-10000,'user','PR #'+a+' をマージしてください'),tool,
+      codex(-1000,'assistant','PR #42 の音声をマージしました。')
+    ],'test','demo').decisions
+    assert.equal(!!callEvidence(state,now-41000,'【判断】PR #42 の音声をマージ？'),q===42&&a===42,JSON.stringify({q,a}))
+  }
+})
+
+test('D2: merge evidence is not deployment evidence for the same PR',async()=>{
+  const {callEvidence}=await import('./decisions.mts')
+  const state=scanRecords([codex(-40000,'assistant','PR #42 をマージしてよいですか？'),user,tool,
+    codex(-1000,'assistant','PR #42 をマージしました。')],'test','demo').decisions
+  assert.ok(callEvidence(state,now-41000,'【判断】PR #42 をマージ？'))
+  assert.equal(callEvidence(state,now-41000,'【承認】PR #42 を配備？'),undefined)
+})
+
+test('D2: ambiguous reports stay visible, separate senders and teams remain independent',async()=>{
+  const {uniqueEvidence}=await import('./decisions.mts')
+  const base={team:'one',from:'reviewer',key:'a'}
+  const lookup=()=>({at:3000,reply:1000,action:2000,refs:['PR #42']})
+  const other={...base,key:'b'}
+  const rows=[base,other,{...base,key:'c',team:'two'},{...base,key:'d',from:'author'}]
+  assert.deepEqual([...uniqueEvidence(rows,lookup).keys()],['c','d'])
+  assert.equal(uniqueEvidence([other,base,other],lookup).size,0)
+  assert.equal(uniqueEvidence([base],lookup).size,1)
+})
+
+test('D1: equal PR numbers in different repositories cannot match through a short reference',async()=>{
+  const {callEvidence}=await import('./decisions.mts')
+  const state=scanRecords([ask,user,tool,codex(-1000,'assistant','PR #42 をマージしました。')],'test','demo').decisions
+  const match=(repo:string)=>callEvidence(state,now-41000,'【判断】https://github.com/example/'+repo+'/pull/42 をマージ？')
+  assert.ok(match('demo'))
+  assert.equal(match('elsewhere'),undefined)
+})
+
+test('D3: an automated follow-up cannot replace a pending question',()=>{
+  const state=read(ask,codex(-30000,'user','[agmsg:1] New messages are waiting. Check your agmsg inbox.'),
+    codex(-20000,'assistant','PR #43 をマージしてよいですか？'))
+  assert.deepEqual(state.pending?.refs,['https://github.com/example/demo/pull/42'])
+})

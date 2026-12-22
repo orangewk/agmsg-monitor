@@ -63,6 +63,8 @@ After [connecting your phone](#connect-your-phone), enable remote access in the 
 
 A delay is a clue. A reply may have arrived through another channel. The card links to the current agent only when it can identify a single destination. **Handled** (対応済みにする) updates a shared dashboard marker across devices. It sends no reply or approval.
 
+The dashboard keeps a request visible when PR references conflict, a merge and a deployment are mixed, or one report could apply to multiple requests. If coverage is incomplete and no candidates were found, the total shows **—**. A detected follow-up never sets the manual **Handled** marker.
+
 ## Run on Windows
 
 Tested with Node.js 24.22.1, Git for Windows and agmsg v1.9.5. No additional npm packages are required.
