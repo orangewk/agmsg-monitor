@@ -1,4 +1,8 @@
-# Pairing model
+# Monitor models
+
+[Decision tracking model and discovery log](findings.md)
+
+## Pairing model
 
 This is a standalone model checked by AnTT, the contract and proof layer of [Rattle](https://github.com/anthropics/rattle/tree/3237c1496/antt). It does not verify the TypeScript, the compiler, the operating system or the identity of a caller.
 
