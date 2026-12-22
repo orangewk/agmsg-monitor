@@ -85,7 +85,7 @@ no-replay : (same cooling young : Bit) →
 unfolding seat-scan
 no-replay same cooling young = old-alone same cooling young
 
--- Comparison only, not implemented. For the policy that transfers an unread notification, only a known
+-- The patch transfers an unread notification. Only a known
 -- different session resets the scan. A transport reconnect is not a handoff.
 scan : Bit → Bit → Bit → Bit
 scan on prior fresh = fresh

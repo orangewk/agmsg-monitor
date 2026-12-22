@@ -20,7 +20,7 @@ Run `node --test bridge.test.mts overview.check.cjs` with Playwright and Edge av
 
 ## Inbox notifications
 
-`Delivery.antt` models one reachable seat, a stable destination and cursor during a retry, and a process that stays alive. The caller classifies transport results and time windows. The model checks what happens on an eligible poll. It cannot guarantee a poll, receipt by a person, or exactly-once delivery. The handoff alternative in `scan` is for comparison only. The patch uses the existing seat cursor (`seat-scan`).
+`Delivery.antt` models one reachable seat, a stable destination and cursor during a retry, and a process that stays alive. The caller classifies transport results and time windows. The model checks what happens on an eligible poll. It cannot guarantee a poll, receipt by a person, or exactly-once delivery. The patch follows `scan` for known handoffs within a channel. The original v1.9.5 policy (`seat-scan`) remains for comparison. Unknown identities use the original cursor.
 
 Apply the full patch to a clean agmsg v1.9.5 checkout, then run the two suites with Node 24.
 

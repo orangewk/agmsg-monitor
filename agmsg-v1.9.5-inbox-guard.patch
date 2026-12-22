@@ -1,5 +1,27 @@
+diff --git a/scripts/daemon/channels/claude-code-queue-store.mjs b/scripts/daemon/channels/claude-code-queue-store.mjs
+index af82921..483ebb9 100644
+--- a/scripts/daemon/channels/claude-code-queue-store.mjs
++++ b/scripts/daemon/channels/claude-code-queue-store.mjs
+@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS beta_claude_queue (
+   state TEXT NOT NULL CHECK (state IN ('pending', 'confirmed', 'expired')),
+   created_at TEXT NOT NULL,
+   transcript_pos INTEGER,
++  notified_session TEXT,
+   tried_modes TEXT NOT NULL DEFAULT ''
+ );
+ CREATE UNIQUE INDEX IF NOT EXISTS beta_claude_queue_one_pending
+@@ -46,6 +47,9 @@ export function ensureClaudeCodeChannelSchema(db) {
+     if (!columns.some((column) => column.name === "tried_modes")) {
+       db.exec("ALTER TABLE beta_claude_queue ADD COLUMN tried_modes TEXT NOT NULL DEFAULT ''");
+     }
++    if (!columns.some((column) => column.name === "notified_session")) {
++      db.exec("ALTER TABLE beta_claude_queue ADD COLUMN notified_session TEXT");
++    }
+     // 1.6.0 waited for transcript confirmation. Those rows do not represent
+     // notified cursors and must not survive as an outstanding delivery gate.
+     db.exec("UPDATE beta_claude_queue SET state = 'expired' WHERE state = 'pending';");
 diff --git a/scripts/daemon/channels/claude-code-queue.mjs b/scripts/daemon/channels/claude-code-queue.mjs
-index 744901c..a5136eb 100644
+index 744901c..7c1a6c0 100644
 --- a/scripts/daemon/channels/claude-code-queue.mjs
 +++ b/scripts/daemon/channels/claude-code-queue.mjs
 @@ -10,6 +10,7 @@
@@ -10,7 +32,49 @@ index 744901c..a5136eb 100644
  import { createSeatPoller } from '../seat-poll.mjs';
  import { homedir } from "node:os";
  import { join } from "node:path";
-@@ -107,6 +108,7 @@ export function createClaudeCodeQueueChannel({
+@@ -53,11 +54,17 @@ function registrationProjects(teamConfig, agent) {
+ }
+ 
+ // Keep the existing schema enum: confirmed now means the socket write completed.
+-function latestNotifiedCursor(db, seat) {
++function latestNotifiedCursor(db, seat, record) {
+   const row = db.prepare(`
+-    SELECT up_to FROM beta_claude_queue WHERE seat = ? AND state = 'confirmed'
++    SELECT up_to, notified_session, transcript_path FROM beta_claude_queue WHERE seat = ? AND state = 'confirmed'
+     ORDER BY id DESC LIMIT 1
+   `).get(seat);
++  if (row && record.session) {
++    // Only a recognizable transcript UUID can identify a legacy receipt.
++    const legacy = row.transcript_path?.match(/(?:^|[\\/])([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.jsonl$/i)?.[1];
++    const prior = row.notified_session || legacy;
++    if (prior && prior !== record.session) return "";
++  }
+   return row?.up_to ?? "";
+ }
+ 
+@@ -73,7 +80,7 @@ function setQueueState(db, id, state) {
+   });
+ }
+ 
+-function createSendAttempt(db, { seat, messagingSocket, transcriptPath, transcriptPos, upTo, nonce, triedModes, expectedOpGen }, now) {
++function createSendAttempt(db, { seat, session, messagingSocket, transcriptPath, transcriptPos, upTo, nonce, triedModes, expectedOpGen }, now) {
+   assertPollActive();
+   let rowId;
+   withImmediateTransaction(db, () => {
+@@ -84,9 +91,9 @@ function createSendAttempt(db, { seat, messagingSocket, transcriptPath, transcri
+     // Old confirmation-gated rows never block a new attempt after upgrade.
+     db.prepare("UPDATE beta_claude_queue SET state = 'expired' WHERE seat = ? AND state = 'pending'").run(seat);
+     const result = db.prepare(`
+-      INSERT INTO beta_claude_queue (seat, messaging_socket, transcript_path, transcript_pos, up_to, nonce, state, created_at, tried_modes)
+-      VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+-    `).run(seat, messagingSocket, transcriptPath, transcriptPos, upTo, nonce, new Date(now()).toISOString(), triedModes.join(","));
++      INSERT INTO beta_claude_queue (seat, messaging_socket, transcript_path, transcript_pos, up_to, nonce, state, created_at, tried_modes, notified_session)
++      VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
++    `).run(seat, messagingSocket, transcriptPath, transcriptPos, upTo, nonce, new Date(now()).toISOString(), triedModes.join(","), session || null);
+     rowId = Number(result.lastInsertRowid);
+   });
+   return rowId;
+@@ -107,6 +114,7 @@ export function createClaudeCodeQueueChannel({
    seatDeadlineMs = SEAT_DEADLINE_MS,
    timeoutMs = SEND_TIMEOUT_MS,
    now = Date.now,
@@ -18,7 +82,7 @@ index 744901c..a5136eb 100644
    log = (message) => logLine(installRoot, message),
    listSeats = listClaudeCodeRegistrations,
    readSession = readClaudeRoleSession,
-@@ -126,6 +128,7 @@ export function createClaudeCodeQueueChannel({
+@@ -126,6 +134,7 @@ export function createClaudeCodeQueueChannel({
  }) {
    let stopped = false;
    const book = createSeatBook(now);
@@ -26,7 +90,7 @@ index 744901c..a5136eb 100644
    let rosterReasons = new Map();
    let activePoll = null;
    let activePollSignal;
-@@ -146,7 +149,7 @@ export function createClaudeCodeQueueChannel({
+@@ -146,7 +155,7 @@ export function createClaudeCodeQueueChannel({
    const gonePipes = new Map();
    const checkSocket = (seat, path) => {
      const at = hostPlatform === "win32" ? gonePipes.get(seat)?.paths.get(path) : undefined;
@@ -35,7 +99,7 @@ index 744901c..a5136eb 100644
        return { state: "unreadable", reason: "messaging_socket_missing" };
      }
      return socketAlive(path);
-@@ -158,7 +161,7 @@ export function createClaudeCodeQueueChannel({
+@@ -158,7 +167,7 @@ export function createClaudeCodeQueueChannel({
        entry = { recordPath, paths: new Map() };
        gonePipes.set(seat, entry);
      }
@@ -44,7 +108,7 @@ index 744901c..a5136eb 100644
    };
    const unreachable = new Map();
    const downKept = new Set();
-@@ -186,9 +189,9 @@ export function createClaudeCodeQueueChannel({
+@@ -186,9 +195,9 @@ export function createClaudeCodeQueueChannel({
    // could not even say whether the session is alive.
    function seatUnreachable(team, agent, state, reason) {
      const seat = seatKey(team, agent);
@@ -56,7 +120,7 @@ index 744901c..a5136eb 100644
      const recovery = `run /agmsg actas ${agent} in that session`;
      if (downSet(downKeyOf(team, agent), state, `agmsgd cannot reach ${agent}@${team} (${reason}); messages are stored but not delivered`, recovery)) downKept.add(seat);
    }
-@@ -278,9 +281,10 @@ export function createClaudeCodeQueueChannel({
+@@ -278,9 +287,10 @@ export function createClaudeCodeQueueChannel({
        saveSeat(book, { seat, messagingSocket: record.messaging_socket, state: "blocked", reason: `message_store_unreadable:${error.message}` });
        return;
      }
@@ -64,12 +128,12 @@ index 744901c..a5136eb 100644
 +    let snapshot, cursor;
      try {
 -      snapshot = readSnapshot(store, team, agent, latestNotifiedCursor(db, seat));
-+      cursor = latestNotifiedCursor(db, seat);
++      cursor = latestNotifiedCursor(db, seat, record);
 +      snapshot = readSnapshot(store, team, agent, cursor, true);
      } catch (error) {
        saveSeat(book, { seat, messagingSocket: record.messaging_socket, state: "blocked", reason: `message_store_unreadable:${error.message}` });
        return;
-@@ -317,7 +321,7 @@ export function createClaudeCodeQueueChannel({
+@@ -317,7 +327,7 @@ export function createClaudeCodeQueueChannel({
        } else {
          found.delete(seat);
          const before = lastLookup.get(seat);
@@ -78,7 +142,7 @@ index 744901c..a5136eb 100644
            let result;
            try {
              result = await lookupSession({ configDir: nativePath(record.claude_config_dir, hostPlatform), sessionId: record.session, platform: hostPlatform });
-@@ -326,7 +330,7 @@ export function createClaudeCodeQueueChannel({
+@@ -326,7 +336,7 @@ export function createClaudeCodeQueueChannel({
            }
            lookupState = result.state;
            lookupReason = result.reason ?? "";
@@ -87,7 +151,7 @@ index 744901c..a5136eb 100644
            // The sessions file names the pipe the live process has now: that
            // outranks an earlier ENOENT on the same name.
            if (result.state === "found") gonePipes.get(seat)?.paths.delete(result.socket);
-@@ -335,7 +339,7 @@ export function createClaudeCodeQueueChannel({
+@@ -335,7 +345,7 @@ export function createClaudeCodeQueueChannel({
              socketPath = result.socket; source = "socket_from_sessions_file"; socketCheck = { state: "ok" };
            } else if (result.state === "found") {
              lookupState = "unreachable"; lookupReason = "sessions_file_socket_missing";
@@ -96,7 +160,7 @@ index 744901c..a5136eb 100644
            }
          } else {
            // A socket found earlier that no longer answers: reachable by nobody.
-@@ -360,8 +364,14 @@ export function createClaudeCodeQueueChannel({
+@@ -360,8 +370,14 @@ export function createClaudeCodeQueueChannel({
        return;
      }
      seatReachable(team, agent);
@@ -113,7 +177,16 @@ index 744901c..a5136eb 100644
        return;
      }
  
-@@ -391,6 +401,9 @@ export function createClaudeCodeQueueChannel({
+@@ -378,7 +394,7 @@ export function createClaudeCodeQueueChannel({
+     const nonce = newNonce();
+     let id;
+     try {
+-      id = createSendAttempt(db, { seat, messagingSocket: socketPath, transcriptPath, transcriptPos: null, upTo: snapshot.upTo, nonce, triedModes: [mode], expectedOpGen }, now);
++      id = createSendAttempt(db, { seat, session: record.session, messagingSocket: socketPath, transcriptPath, transcriptPos: null, upTo: snapshot.upTo, nonce, triedModes: [mode], expectedOpGen }, now);
+     } catch (error) {
+       if (error.message !== "daemon_intent_changed") throw error;
+       return;
+@@ -391,6 +407,9 @@ export function createClaudeCodeQueueChannel({
        result = { state: "failed", reason: `send_error:${error?.code ?? error?.message ?? String(error)}` };
      }
      if (result.state !== "sent") {
@@ -123,7 +196,7 @@ index 744901c..a5136eb 100644
        setQueueState(db, id, "expired");
        if (result.reason === "socket_error:ENOENT" || result.reason === "messaging_socket_missing") {
          markPipeGone(seat, record.messaging_socket, socketPath);
-@@ -402,9 +415,10 @@ export function createClaudeCodeQueueChannel({
+@@ -402,9 +421,10 @@ export function createClaudeCodeQueueChannel({
        return;
      }
      // A completed socket write is delivery. Keep the snapshot cursor on the
@@ -136,7 +209,7 @@ index 744901c..a5136eb 100644
      saveSeat(book, { seat, messagingSocket: socketPath, state: "addressable", reason: source });
    }
  
-@@ -450,6 +464,7 @@ export function createClaudeCodeQueueChannel({
+@@ -450,6 +470,7 @@ export function createClaudeCodeQueueChannel({
            // Logged once, then dropped: a renamed or departed seat is not kept as a
            // stale row under its old name until agmsgd restarts (#2050).
            seatPoller.changeState(key, () => saveSeat(book, { seat: key, state: "unaddressable", reason: "seat_registration_missing" }));
@@ -144,7 +217,7 @@ index 744901c..a5136eb 100644
            book.delete(key);
          }
        }
-@@ -477,7 +492,7 @@ export function createClaudeCodeQueueChannel({
+@@ -477,7 +498,7 @@ export function createClaudeCodeQueueChannel({
      name: 'claude-code',
      reportTimeout: seatPoller.reportTimeout,
      seatKind: 'claude_code',
@@ -204,7 +277,7 @@ index 6172159..ffc7538 100644
      };
    } catch (error) {
 diff --git a/scripts/daemon/channels/codex-queue.mjs b/scripts/daemon/channels/codex-queue.mjs
-index a66487c..4785df5 100644
+index a66487c..b5ebfcd 100644
 --- a/scripts/daemon/channels/codex-queue.mjs
 +++ b/scripts/daemon/channels/codex-queue.mjs
 @@ -2,6 +2,7 @@
@@ -215,7 +288,24 @@ index a66487c..4785df5 100644
  import { createSeatPoller } from '../seat-poll.mjs';
  import { createHash } from "node:crypto";
  import { homedir, hostname } from "node:os";
-@@ -283,7 +284,7 @@ function bridgeState(runDir, team, agent, projects) {
+@@ -85,11 +86,14 @@ function pendingSeats(db) {
+   return seats;
+ }
+ 
+-function latestNotifiedCursor(db, seat) {
++function latestNotifiedCursor(db, seat, record, homeKey) {
+   const row = db.prepare(`
+-    SELECT up_to FROM beta_codex_queue WHERE seat = ? AND (state = 'confirmed' OR queue_item_id IS NOT NULL OR CASE WHEN json_valid(children) THEN json_extract(children, '$.result') END = 'queued')
++    SELECT up_to, thread, codex_home FROM beta_codex_queue WHERE seat = ? AND (state = 'confirmed' OR queue_item_id IS NOT NULL OR CASE WHEN json_valid(children) THEN json_extract(children, '$.result') END = 'queued')
+     ORDER BY id DESC LIMIT 1
+   `).get(seat);
++  // Ignore an old receipt only for a known handoff. Read cursors stay intact.
++  if (row?.thread && row.codex_home &&
++      (row.thread !== record.thread || homeKey(row.codex_home) !== homeKey(record.codex_home))) return "";
+   return row?.up_to ?? "";
+ }
+ 
+@@ -283,7 +287,7 @@ function bridgeState(runDir, team, agent, projects) {
  // Pending rows reserve a writer, never wait for Codex to consume a nudge.
  // Old 1.6.0 receipts are delivery evidence too. Every unresolved reservation,
  // including a crash before child registration, has the same maximum lifetime.
@@ -224,7 +314,7 @@ index a66487c..4785df5 100644
    let children;
    try { children = JSON.parse(pending.children); } catch { /* incomplete or damaged record */ }
    let reason = "child_group_record_unreadable";
-@@ -302,12 +303,13 @@ function pendingObservation(pending, now, observeGroup, timeoutMs, ages) {
+@@ -302,12 +306,13 @@ function pendingObservation(pending, now, observeGroup, timeoutMs, ages) {
    } else if (pending.children === "incomplete" || children?.state === "incomplete") {
      reason = "queue_child_state_incomplete";
    } else if (children?.reason) reason = children.reason;
@@ -240,7 +330,7 @@ index a66487c..4785df5 100644
    }
    const start = ages.get(pending.id);
    if (clock - start >= timeoutMs + QUEUE_KILL_GRACE_MS) {
-@@ -325,6 +327,7 @@ export function createCodexQueueChannel({
+@@ -325,6 +330,7 @@ export function createCodexQueueChannel({
    seatDeadlineMs = SEAT_DEADLINE_MS,
    timeoutMs = QUEUE_TIMEOUT_MS,
    now = Date.now,
@@ -248,7 +338,7 @@ index a66487c..4785df5 100644
    log = (message) => logLine(installRoot, message),
    listSeats = listCodexRegistrations,
    readSession = readRoleSession,
-@@ -339,6 +342,7 @@ export function createCodexQueueChannel({
+@@ -339,6 +345,7 @@ export function createCodexQueueChannel({
  }) {
    let stopped = false;
    const book = createSeatBook(now);
@@ -256,7 +346,7 @@ index a66487c..4785df5 100644
    let rosterReasons = new Map();
    let activeController = null;
    let activePoll = null;
-@@ -365,7 +369,7 @@ export function createCodexQueueChannel({
+@@ -365,7 +372,7 @@ export function createCodexQueueChannel({
        // blocked exactly as before.
        const current = readSession(join(installRoot, "run"), team, agent);
        if (current.state === "present" && current.record.thread && current.record.thread !== pending.thread) {
@@ -265,7 +355,7 @@ index a66487c..4785df5 100644
          if (!old.childrenUnresolved) {
            setQueueState(db, pending.id, "expired", old.state === "expired" ? old.reason : undefined);
            pending = null;
-@@ -373,7 +377,7 @@ export function createCodexQueueChannel({
+@@ -373,7 +380,7 @@ export function createCodexQueueChannel({
        }
      }
      if (pending) {
@@ -274,7 +364,7 @@ index a66487c..4785df5 100644
        if (observation.childrenUnresolved && pending.codex_home) blockedCodexHomes.add(homeKey(pending.codex_home));
        if (observation.state !== "pending") {
          setQueueState(db, pending.id, observation.state, observation.reason);
-@@ -474,9 +478,10 @@ export function createCodexQueueChannel({
+@@ -474,9 +481,10 @@ export function createCodexQueueChannel({
        return;
      }
  
@@ -282,12 +372,12 @@ index a66487c..4785df5 100644
 +    let snapshot, cursor;
      try {
 -      snapshot = readSnapshot(store, team, agent, latestNotifiedCursor(db, seat));
-+      cursor = latestNotifiedCursor(db, seat);
++      cursor = latestNotifiedCursor(db, seat, record, homeKey);
 +      snapshot = readSnapshot(store, team, agent, cursor, true);
      } catch (error) {
        saveSeat(book, { seat, thread: record.thread, codexHome: record.codex_home, state: "blocked", reason: `message_store_unreadable:${error.message}` });
        return;
-@@ -496,8 +501,14 @@ export function createCodexQueueChannel({
+@@ -496,8 +504,14 @@ export function createCodexQueueChannel({
        saveSeat(book, { seat, thread: record.thread, codexHome: record.codex_home, state: "addressable", reason: "shared_codex_home_queue_pending" });
        return;
      }
@@ -304,7 +394,7 @@ index a66487c..4785df5 100644
        return;
      }
  
-@@ -523,17 +534,25 @@ export function createCodexQueueChannel({
+@@ -523,17 +537,25 @@ export function createCodexQueueChannel({
          signal: pollSignal() ?? activeController.signal,
          onChildStart: (pid) => recordChildStart(db, id, pid, captureGroup, log),
        });
@@ -331,7 +421,7 @@ index a66487c..4785df5 100644
      if (child.state !== "pending") setQueueState(db, id, child.state, child.reason);
      if (child.childrenUnresolved) blockedCodexHomes.add(homeKey(record.codex_home));
      if (result.kind === "archived" || result.kind === "no_rollout") {
-@@ -593,7 +612,7 @@ export function createCodexQueueChannel({
+@@ -593,7 +615,7 @@ export function createCodexQueueChannel({
        const activeIds = new Set(pendingRows.map(row => row.id));
        for (const id of pendingAges.keys()) if (!activeIds.has(id)) pendingAges.delete(id);
        for (const row of pendingRows) {
@@ -340,7 +430,7 @@ index a66487c..4785df5 100644
        }
        recordSkippedTeams(roster.skipped ?? []);
        const seats = [...roster.seats];
-@@ -611,6 +630,7 @@ export function createCodexQueueChannel({
+@@ -611,6 +633,7 @@ export function createCodexQueueChannel({
            // Logged once, then dropped: a renamed or departed seat is not kept as a
            // stale row under its old name until agmsgd restarts (#2050).
            seatPoller.changeState(key, () => saveSeat(book, { seat: key, state: "unaddressable", reason: "seat_registration_missing" }));
@@ -348,7 +438,7 @@ index a66487c..4785df5 100644
            book.delete(key);
          }
        }
-@@ -639,7 +659,7 @@ export function createCodexQueueChannel({
+@@ -639,7 +662,7 @@ export function createCodexQueueChannel({
    return {
      name: 'codex',
      seatKind: 'codex',
@@ -417,7 +507,7 @@ index 0000000..4e3c05d
 +  };
 +}
 diff --git a/tests/agmsgd_claude_code_queue.test.mjs b/tests/agmsgd_claude_code_queue.test.mjs
-index b57dde3..43464b0 100644
+index b57dde3..8df69db 100644
 --- a/tests/agmsgd_claude_code_queue.test.mjs
 +++ b/tests/agmsgd_claude_code_queue.test.mjs
 @@ -46,6 +46,7 @@ function channelFixture(t, hostPlatform = 'linux') {
@@ -428,7 +518,19 @@ index b57dde3..43464b0 100644
      now: () => Date.UTC(2026, 9, 14) + state.hours * 3_600_000,
      log: () => {},
      listSeats: () => ({ state: 'ok', seats: [{ team: 'test', agent: 'alice', teamConfig: { agents: { alice: { registrations: [{ type: 'claude-code', project: root }] } } } }] }),
-@@ -292,7 +293,7 @@ test('Windows: a seat is no longer blocked as unsupported', async (t) => {
+@@ -83,10 +84,9 @@ test('socket send success immediately advances the notified cursor and suppresse
+   await channel.stop();
+ });
+ 
+-test('changing a session or socket does not resend old unread, and new unread still gets nudged', async (t) => {
++test('socket changes within one session do not resend old unread, and new unread still gets nudged', async (t) => {
+   const { db, channel, state } = channelFixture(t);
+   await channel.pollOnce();
+-  state.session = 'sess-2';
+   state.socket = '/tmp/cc-socks/2.sock';
+   await channel.pollOnce();
+   assert.equal(state.sent, 1);
+@@ -292,7 +292,7 @@ test('Windows: a seat is no longer blocked as unsupported', async (t) => {
  });
  
  for (const reason of ['socket_error:ENOENT', 'messaging_socket_missing', 'connect_failed', 'socket_write_error:EPIPE', 'send_timeout', 'socket_error:ECONNREFUSED']) {
@@ -437,7 +539,7 @@ index b57dde3..43464b0 100644
      const { db, state } = channelFixture(t, 'win32');
      let calls = 0;
      const channel = createClaudeCodeQueueChannel({ ...state.options, send: async () => ++calls === 1 ? { state: 'failed', reason } : { state: 'sent' } });
-@@ -308,6 +309,13 @@ for (const reason of ['socket_error:ENOENT', 'messaging_socket_missing', 'connec
+@@ -308,6 +308,13 @@ for (const reason of ['socket_error:ENOENT', 'messaging_socket_missing', 'connec
        await channel.stop();
        return;
      }
@@ -451,7 +553,7 @@ index b57dde3..43464b0 100644
      await channel.pollOnce();
      assert.equal(calls, 2, 'the same path is retried without a new destination record');
      assert.deepEqual(db.prepare('SELECT state FROM beta_claude_queue ORDER BY id').all().map((row) => row.state), ['expired', 'confirmed']);
-@@ -468,10 +476,29 @@ test('real unread snapshots suppress already-notified messages without marking t
+@@ -468,10 +475,29 @@ test('real unread snapshots suppress already-notified messages without marking t
    assert.equal(state.sent, 1);
    store.exec("INSERT INTO events (id,type,team,to_agent) VALUES ('second','message_sent','test','alice');");
    await channel.pollOnce();
@@ -482,7 +584,7 @@ index b57dde3..43464b0 100644
    await channel.stop();
  });
  
-@@ -672,7 +699,8 @@ function missingSocketFixture(t, lookup, socketAlive = null, alive = () => true)
+@@ -672,7 +698,8 @@ function missingSocketFixture(t, lookup, socketAlive = null, alive = () => true)
    state.minutes = 0;
    const options = {
      ...state.options,
@@ -492,7 +594,7 @@ index b57dde3..43464b0 100644
      socketAlive: socketAlive ?? ((p) => (p === state.socket ? { state: 'unreadable', reason: 'messaging_socket_missing' } : { state: 'ok' })),
      lookupSession: async (args) => { calls.lookups += 1; calls.args = args; return lookup(state); },
      alive,
-@@ -826,7 +854,8 @@ function windowsPipeFixture(t, lookup) {
+@@ -826,7 +853,8 @@ function windowsPipeFixture(t, lookup) {
    const live = '\\\\.\\pipe\\LOCAL\\cc-msg-new';
    const channel = createClaudeCodeQueueChannel({
      ...state.options,
@@ -502,7 +604,7 @@ index b57dde3..43464b0 100644
      socketAlive: () => ({ state: 'ok' }),
      lookupSession: async (args) => { calls.lookups += 1; calls.args = args; return lookup(live); },
      send: async (args) => {
-@@ -882,7 +911,8 @@ test('Windows: a pipe that comes back under the same name is used again within a
+@@ -882,7 +910,8 @@ test('Windows: a pipe that comes back under the same name is used again within a
    let first = true;
    const revived = createClaudeCodeQueueChannel({
      ...state.options,
@@ -512,7 +614,7 @@ index b57dde3..43464b0 100644
      socketAlive: () => ({ state: 'ok' }),
      lookupSession: async () => ({ state: 'unknown', reason: 'sessions_dir_missing' }),
      send: async (args) => { calls.sends.push(args.socketPath); if (first) { first = false; return { state: 'failed', reason: 'socket_error:ENOENT' }; } return { state: 'sent' }; },
-@@ -898,3 +928,40 @@ test('Windows: a pipe that comes back under the same name is used again within a
+@@ -898,3 +927,90 @@ test('Windows: a pipe that comes back under the same name is used again within a
    assert.deepEqual(seatBrief(revived), { state: 'addressable', reason: '' });
    await revived.stop();
  });
@@ -553,8 +655,58 @@ index b57dde3..43464b0 100644
 +  await channel.pollOnce();
 +  assert.equal(calls, 2);
 +});
++
++test('handoff on a reused socket notifies once and survives channel restart', async (t) => {
++  const { db, state, channel } = channelFixture(t);
++  await channel.pollOnce();
++  state.session = 'sess-2';
++  await channel.pollOnce();
++  assert.equal(state.sent, 2);
++  await channel.stop();
++  const next = createClaudeCodeQueueChannel(state.options);
++  t.after(() => next.stop());
++  state.hours = 12;
++  await next.pollOnce();
++  assert.equal(state.sent, 2);
++  state.unread = false;
++  state.session = 'sess-3';
++  await next.pollOnce();
++  assert.equal(state.sent, 2);
++  assert.equal(db.prepare("SELECT count(*) AS n FROM beta_claude_queue WHERE state='confirmed'").get().n, 2);
++});
++
++test('handoff does not replay unknown historical destinations and recognizes old session UUIDs', async (t) => {
++  const { db, state, channel } = channelFixture(t);
++  t.after(() => channel.stop());
++  db.prepare(`INSERT INTO beta_claude_queue
++    (seat, messaging_socket, transcript_path, up_to, nonce, state, created_at)
++    VALUES (?, ?, '', ?, 'old', 'confirmed', '2026-10-23')`)
++    .run('["test","alice"]', state.socket, '{"eventSeq":1,"legacyId":0}');
++  await channel.pollOnce();
++  assert.equal(state.sent, 0);
++  db.exec("UPDATE beta_claude_queue SET transcript_path='/projects/a/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.jsonl'");
++  await channel.pollOnce();
++  await channel.pollOnce();
++  assert.equal(state.sent, 1);
++});
++
++test('handoff upgrade preserves receipts without replaying the same Claude session', async (t) => {
++  const { db, state, channel } = channelFixture(t);
++  t.after(() => channel.stop());
++  state.session = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
++  await channel.pollOnce();
++  db.exec("ALTER TABLE beta_claude_queue DROP COLUMN notified_session");
++  ensureClaudeCodeChannelSchema(db);
++  ensureClaudeCodeChannelSchema(db);
++  await channel.pollOnce();
++  assert.equal(state.sent, 1);
++  assert.equal(db.prepare("SELECT count(*) AS n FROM beta_claude_queue WHERE state='confirmed'").get().n, 1);
++  state.session = 'other';
++  await channel.pollOnce();
++  assert.equal(state.sent, 2);
++});
 diff --git a/tests/agmsgd_codex_queue.test.mjs b/tests/agmsgd_codex_queue.test.mjs
-index cdb9fc0..d1ebcd2 100644
+index cdb9fc0..26b9451 100644
 --- a/tests/agmsgd_codex_queue.test.mjs
 +++ b/tests/agmsgd_codex_queue.test.mjs
 @@ -185,7 +185,7 @@ test('a live unwitnessed Windows child expires after its maximum lifetime and pe
@@ -628,7 +780,7 @@ index cdb9fc0..d1ebcd2 100644
      assert.equal(calls, 2);
      await channel.stop();
    });
-@@ -1030,3 +1048,51 @@ test('one unusable team is skipped alone: the other teams are still polled and t
+@@ -1030,3 +1048,79 @@ test('one unusable team is skipped alone: the other teams are still polled and t
    assert.equal(after.some((seat) => seat[0] === 'broken' && seat[1] === ''), false, 'the reason goes away once the team is readable');
    await channel.stop();
  });
@@ -678,5 +830,33 @@ index cdb9fc0..d1ebcd2 100644
 +  assert.equal(calls, 1);
 +  elapsed = 30000;
 +  await channel.pollOnce();
++  assert.equal(calls, 2);
++});
++
++test('handoff sends old unread once to the new thread across channel restarts', async (t) => {
++  const { options } = executableFixture(t);
++  let id = thread, calls = 0, unread = true;
++  const make = () => createCodexQueueChannel({ ...options, executable: process.execPath,
++    readSession: () => ({ state: 'present', record: { ...options.readSession().record, thread: id } }),
++    readSnapshot: (_s, _t, _a, cursor) => ({ state: 'ok', unread: unread && !cursor, upTo: '{"eventSeq":1,"legacyId":0}' }),
++    queue: async request => {
++      calls++;
++      request.onChildStart(4242);
++      return { kind: 'queued', queueItemId: itemId };
++    } });
++  const first = make();
++  await first.pollOnce();
++  await first.stop();
++  id = itemId;
++  const next = make();
++  t.after(() => next.stop());
++  await next.pollOnce();
++  assert.equal(calls, 2);
++  await next.pollOnce();
++  assert.equal(seatBrief(next).state, "addressable");
++  assert.equal(calls, 2);
++  unread = false;
++  id = thread;
++  await next.pollOnce();
 +  assert.equal(calls, 2);
 +});

@@ -111,7 +111,7 @@ The activity section (入力後の動き) shows the most recent observed sequenc
 - The loop panel lists checks with unknown outcomes over the past 24 hours separately from transcript coverage. Background jobs count as empty only with a matching receipt. Updates read appended bytes, including any unfinished line from the previous read.
 - **Empty inbox loops** appear after three consecutive empty inbox checks following notifications. The monitor examines the available portion of each current Codex or Claude Code transcript within a 24-hour window. Some logs and formats may be unavailable.
 - **Batched notifications** require the optional `agmsg-v1.9.5-inbox-guard.patch` for agmsgd. Apply it separately to group additional notifications for up to three minutes while an earlier one remains unread. The count starts when the daemon starts.
-- After an uncertain Codex or Claude delivery, the daemon waits 30 seconds before retrying for the same destination and cursor. Restarting clears the delay. Previously notified unread messages alone do not trigger another notification, even after a handoff.
+- After an uncertain Codex or Claude delivery, the daemon waits 30 seconds before retrying for the same destination and cursor. Restarting clears the delay. When a seat moves to another Codex thread or Claude session, the new recipient gets one reminder for outstanding unread messages. Reconnecting the same session or waiting does not trigger reminders. If a legacy receipt cannot identify the previous recipient, the daemon waits for new mail.
 
 ## Data and privacy
 
