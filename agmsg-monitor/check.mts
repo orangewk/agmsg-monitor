@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
@@ -65,6 +66,29 @@ export function busData(dir: string, now = Date.now()) {
     }
   })
   return {at: now, groups}
+}
+
+// The commit checked out in the clone. committed_at is when that commit was made,
+// not when the clone was last synced. Unknown stays null, including a plain directory
+// inside some other repository, whose HEAD says nothing about the bus.
+export function busHead(dir: string): {head: string | null, committed_at: string | null} {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name)))
+  const git = (...args: string[]) => execFileSync('git', ['-C', dir, ...args],
+    {encoding: 'utf8', env, timeout: 5000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore']}).trim()
+  try {
+    if (git('rev-parse', '--is-inside-work-tree', '--show-prefix') !== 'true') throw new Error('Not a clone root')
+    const [head, date] = git('log', '-1', '--no-show-signature', '--format=%H %cI').split(' ')
+    return {head, committed_at: new Date(date).toISOString()}
+  } catch {
+    return {head: null, committed_at: null}
+  }
+}
+
+// The --bus output: the usual summary plus what was and was not computed, and which commit was read.
+export function busSummary(dir: string, team?: string, now = Date.now()) {
+  const bus = busHead(dir)
+  return {...summary(busData(dir, now), team),
+    scope: {computed: ['reply', 'repeat'], not_computed: ['unread', 'mutual', 'members']}, bus}
 }
 
 // Asks addressed to a person (the monitor's recipient, e.g. orange), without bodies.
@@ -137,7 +161,7 @@ if (pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url) {
       console.log(JSON.stringify(pcCalls(await response.json())))
     } else if (bus) {
       if (rest.length < 2 || rest.length > 3 || rest[1].startsWith('-')) throw new Error('Usage')
-      console.log(JSON.stringify(summary(busData(rest[1]), rest[2])))
+      console.log(JSON.stringify(busSummary(rest[1], rest[2])))
     } else {
       if (rest.length > 1) throw new Error('Expected at most one team')
       const response = await fetch('http://127.0.0.1:19580/flow', {

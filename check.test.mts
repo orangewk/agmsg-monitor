@@ -1,9 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {mkdtempSync, mkdirSync, rmSync, writeFileSync} from 'node:fs'
+import {execFileSync} from 'node:child_process'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {summary, busData, busCalls, pcCalls} from './agmsg-monitor/check.mts'
+import {summary, busData, busSummary, busCalls, pcCalls} from './agmsg-monitor/check.mts'
 
 const flag = {kind:'reply', from:'a', to:'b', at:'2026-01-01T00:00:00Z', count:1}
 const data = {at:0, groups:[
@@ -44,6 +45,45 @@ test('a cloned bus gives reply candidates and marks unread as unknown', t => {
   assert.deepEqual(summary(data), {at:'2026-01-01T01:00:00.000Z', checked:1,
     incomplete:[{team:'home', missing:['members', 'unread']}],
     candidates:[{team:'home', kind:'reply', from:'a', to:'b', at:'2026-01-01T00:00:00Z', count:1}]})
+})
+
+test('bus output separates no candidates from unknown and dates the commit it read', t => {
+  const root = mkdtempSync(join(tmpdir(), 'bus-'))
+  t.after(() => rmSync(root, {recursive: true, force: true}))
+  const git = (dir: string, ...args: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com',
+    '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], {encoding: 'utf8',
+    env: {...process.env, GIT_AUTHOR_DATE: '2025-12-01T09:00:00+09:00', GIT_COMMITTER_DATE: '2025-12-01T09:00:00+09:00'}}).trim()
+  const make = (dir: string) => {
+    mkdirSync(join(dir, 'events', 'home'), {recursive: true})
+    writeFileSync(join(dir, 'events', 'home', 'x.202512.jsonl'), JSON.stringify({type: 'message_sent', id: '1',
+      from: 'a', to: 'b', body: '【完了】private', created_at: '2025-12-01T00:00:00Z'}) + '\n')
+  }
+  const now = Date.parse('2026-01-01T00:00:00Z')
+  const scope = {computed: ['reply', 'repeat'], not_computed: ['unread', 'mutual', 'members']}
+  const unknown = {head: null, committed_at: null}
+
+  const clone = join(root, 'clone')
+  make(clone)
+  git(clone, 'init', '-q')
+  assert.deepEqual(busSummary(clone, 'home', now).bus, unknown) // no commit yet
+  git(clone, 'add', '.')
+  git(clone, 'commit', '-q', '-m', 'bus')
+  const out = busSummary(clone, 'home', now)
+  // No candidates, yet unread stays unknown, and an old commit is dated by itself, not by the run.
+  assert.deepEqual(out, {at: '2026-01-01T00:00:00.000Z', checked: 1,
+    incomplete: [{team: 'home', missing: ['members', 'unread']}], candidates: [], scope,
+    bus: {head: git(clone, 'rev-parse', 'HEAD'), committed_at: '2025-12-01T00:00:00.000Z'}})
+
+  // Plain directories work, and never borrow the HEAD of a repository around them.
+  const plain = join(root, 'plain'), nested = join(clone, 'copy')
+  for (const dir of [plain, nested]) {
+    make(dir)
+    const result = busSummary(dir, undefined, now)
+    assert.equal(result.checked, 1)
+    assert.deepEqual(result.scope, scope)
+    assert.deepEqual(result.bus, unknown)
+  }
+  assert.ok(!('scope' in summary(data)) && !('bus' in summary(data)))
 })
 
 test('asks to a person keep only tag, refs and timing', () => {
