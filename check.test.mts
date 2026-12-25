@@ -53,14 +53,23 @@ test('asks to a person keep only tag, refs and timing', () => {
     {key:'k2', team:'one', from:'b', at:'2026-01-07T01:00:00Z', body:'【判断】private', done:true},
     {key:'k3', team:'two', from:'c', at:'2026-01-07T02:00:00Z', body:'【完了】private?', done:false},
     {key:'k4', team:'two', from:'d', at:'2025-12-01T00:00:00Z', body:'【質問】private', done:false},
-    {key:'k5', team:'two', from:'e', at:'2026-01-07T03:00:00Z', body:'private でよいですか？', done:false},
-    {key:'k6', team:'two', from:'f', at:'2026-01-07T04:00:00Z', body:'private', done:false}
+    {key:'k5', team:'two', from:'e', at:'2026-01-07T03:00:00Z', body:'private でよいですか？', done:false, evidence:{at:1, report:'private'}},
+    {key:'k6', team:'two', from:'f', at:'2026-01-07T04:00:00Z', body:'private', done:false},
+    {key:'k7', team:'two', from:'g', at:'2026-01-01T00:00:00Z', body:'【相談】private', done:false},
+    {key:'k8', team:'two', from:'h', at:'2025-12-31T23:59:59Z', body:'【相談】private', done:false},
+    {key:'k9', team:'two', from:'i', at:'2026-01-08T00:00:05Z (private)', body:'【確認】private', done:false},
+    {key:'k10', team:'two', from:'j', at:'2026-01-08 00:00:05 (private)', body:'【確認】private ' +
+      [1, 2, 3, 4].map(n => `https://github.com/o/r/pull/${n}`).join(' '), done:false}
   ]}
   const out = pcCalls(data, now)
   assert.ok(!JSON.stringify(out).includes('private'))
   assert.deepEqual(out.calls, [
-    {team:'one', from:'a', at:'2026-01-07T00:00:00Z', tag:'承認', refs:['PR #42'], key:'k1'},
-    {team:'two', from:'e', at:'2026-01-07T03:00:00Z', tag:'?', refs:[], key:'k5'}
+    {team:'two', from:'g', at:'2026-01-01T00:00:00.000Z', tag:'相談', refs:[], key:'k7', maybe_answered:false},
+    {team:'one', from:'a', at:'2026-01-07T00:00:00.000Z', tag:'承認', refs:['PR #42'], key:'k1', maybe_answered:false},
+    {team:'two', from:'e', at:'2026-01-07T03:00:00.000Z', tag:'?', refs:[], key:'k5', maybe_answered:true},
+    // Slightly ahead of now, with text after the time: listed, and only the time is kept.
+    {team:'two', from:'j', at:new Date('2026-01-08 00:00:05').toISOString(), tag:'確認',
+      refs:[1, 2, 3].map(n => `https://github.com/o/r/pull/${n}`), key:'k10', maybe_answered:false}
   ])
   assert.deepEqual(out.missing, ['quiet'])
 })
@@ -78,7 +87,9 @@ test('a cloned bus resolves an ask only by an explicit reply', t => {
     sent('4', 'b', 'orange', '2026-01-01T00:02:00Z', '【質問】private'),
     sent('5', 'orange', 'b', '2026-01-01T00:12:00Z', '別件の連絡'),
     sent('6', 'c', 'orange', '2026-01-01T00:20:00Z', '【報告】private'),
-    sent('7', 'c', 'omi', '2026-01-01T00:20:00Z', '【判断】private')
+    sent('7', 'c', 'omi', '2026-01-01T00:20:00Z', '【判断】private'),
+    sent('8', 'd', 'orange', '2026-01-01T00:30:00Z', '【質問】private'),
+    sent('9', 'orange', 'd', '2026-01-01T00:31:00Z', '回答', {ref:'8'})
   ].join('\n') + '\n')
   const out = busCalls(dir, 'orange', Date.parse('2026-01-01T01:00:00Z'))
   assert.ok(!JSON.stringify(out).includes('private'))
@@ -89,6 +100,11 @@ test('a cloned bus resolves an ask only by an explicit reply', t => {
   ])
   assert.match(out.calls[0].key, /^[a-f0-9]{64}$/)
   assert.throws(() => busCalls(dir, '../x'))
+  assert.deepEqual(out.missing, [])
+  const typo = busCalls(dir, 'oragne', Date.parse('2026-01-01T01:00:00Z'))
+  assert.deepEqual([typo.calls, typo.missing], [[], ['home']])
+  rmSync(join(dir, 'events', 'home'), {recursive: true})
+  assert.throws(() => busCalls(dir, 'orange'))
 })
 
 test('outbound activity is retained without message content',()=>{
