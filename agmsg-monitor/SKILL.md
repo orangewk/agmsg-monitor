@@ -13,7 +13,7 @@ node "$HOME/.agents/skills/agmsg-monitor/check.mts"
 
 - checked は集計対象のチーム数。incomplete に載るチームではmissing に示す情報（members は名簿、messages は交信履歴、unread は未読）を取得できていない。取得失敗を「詰まりなし」と扱わない。
 - candidates は候補。unread は未読、mutual は双方に未読、reply は逆方向の連絡が見つからない依頼、repeat は同文の反復。別経路で解決している場合や過去の反復もある。
-- 送受信者と時刻を根拠に、必要な場合だけ担当チームで状況を確認する。候補だけを理由に催促や停止を実行しない。
+- 送受信者と時刻を根拠に、必要な場合だけ担当チームで状況を確認する。active が true の未読は、受信者が最古の未読より後に送信した記録あり。依頼への対応は未確認。候補だけを理由に催促や停止を実行しない。
 - サーバーが停止中なら取得できないことを伝える。繰り返し照会しない。
 - PC の外(クラウドのセッションなど)では、clone した agmsg の git 掲示板を `--bus` で読む。`node agmsg-monitor/check.mts --bus <掲示板のパス> [チーム名]`。返すのは返信待ち(reply)と同文の反復(repeat)だけで、既読を書かない参加者がいるため unread と members は incomplete になる。
 - 人間宛ての未対応の依頼は `--calls`(PC のモニター)か `--calls --bus <掲示板のパス> <宛先名>` で、札・送り主・時刻・PR 番号だけを返す。本文は返さない。

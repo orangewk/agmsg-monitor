@@ -1,0 +1,78 @@
+diff --git a/scripts/lib/resolve-project.sh b/scripts/lib/resolve-project.sh
+index 1dbda7e..e695609 100644
+--- a/scripts/lib/resolve-project.sh
++++ b/scripts/lib/resolve-project.sh
+@@ -99,7 +99,8 @@ agmsg_normalize_project_path() {
+ 
+   # Collapse repeated slashes (C://x, /c//x) while preserving a UNC-style
+   # leading double slash.
+-  squeezed=$(printf '%s' "$p" | tr -s '/')
++  squeezed="$p"
++  while [[ "$squeezed" == *//* ]]; do squeezed="${squeezed//\/\//\/}"; done
+   case "$p" in
+     //*) p="/$squeezed" ;;
+     *)   p="$squeezed" ;;
+@@ -220,7 +221,7 @@ agmsg_project_sql_in_list() {
+ }
+ 
+ agmsg_find_registered_project_variant() {
+-  local projects="$1" path="$2" candidate match match_norm home_norm
++  local projects="$1" path="$2" candidate match match_norm home_norm registered
+   # #357: never resolve to `/` or $HOME. They are ancestors of nearly every
+   # directory, so one stray registration there (even in another team, or a
+   # leftover) would capture unrelated sessions -- the ancestor walk climbs
+@@ -234,7 +235,10 @@ agmsg_find_registered_project_variant() {
+   # those). Normalization is logical, not symlink-resolving; see the PR notes.
+   home_norm="$(agmsg_normalize_project_path "${HOME:-}" 2>/dev/null || true)"
+   while IFS= read -r candidate; do
+-    match=$(printf '%s\n' "$projects" | grep -Fx -- "$candidate" | head -n 1 || true)
++    match=""
++    while IFS= read -r registered; do
++      if [ "$registered" = "$candidate" ]; then match="$candidate"; break; fi
++    done <<< "$projects"
+     if [ -n "$match" ]; then
+       match_norm="$(agmsg_normalize_project_path "$match" 2>/dev/null || printf '%s' "$match")"
+       case "$match_norm" in "/"|""|[A-Za-z]:|[A-Za-z]:/) continue ;; esac
+@@ -722,7 +726,17 @@ agmsg_resolve_project() {
+   fi
+   # 1) Per-process SessionStart marker (precise). Written only by session-start
+   #    (cc monitor/both); codex never installs it, so codex relies on 2)/3).
+-  if pid="$(agmsg_agent_pid "$type")" && [ -n "$pid" ]; then
++  # On Git Bash, walking the Windows process tree starts PowerShell.
++  # No PID can select a marker if there are no markers to read.
++  local probe="" need_pid=yes
++  if [[ "$OSTYPE" = msys* ]] && [ -r "$SKILL_DIR/run" ] && [[ $- != *f* ]]; then
++    need_pid=no
++    for probe in "$SKILL_DIR"/run/proj.*.project; do
++      if [ -f "$probe" ]; then need_pid=yes; break; fi
++    done
++  fi
++  if [ "$need_pid" = yes ] &&
++     pid="$(agmsg_agent_pid "$type")" && [ -n "$pid" ]; then
+     if marker="$(agmsg_read_project_marker "$pid" "$type")" && [ -n "$marker" ]; then
+       printf '%s' "$marker"; return 0
+     fi
+diff --git a/scripts/lib/self-name.sh b/scripts/lib/self-name.sh
+index 9642a8f..4d72e25 100644
+--- a/scripts/lib/self-name.sh
++++ b/scripts/lib/self-name.sh
+@@ -236,6 +236,19 @@ agmsg_self_name_on_action() {
+     fi
+   fi
+ 
++  # Claude Desktop has a session ID but no pane label. Avoid writing the
++  # same placement and taking the shared role lock on every send/inbox.
++  # Re-resolve the project and type first. Other terminals still need proof.
++  if [ "$terminal" = claude-desktop ] && [ "$type" = claude-code ] &&
++     [ -n "$project" ] && [ -n "$ref" ] && [ -n "$rec" ] &&
++     [ "$have" = "$ref"$'\t'"$epoch" ] && [ -f "$rec" ]; then
++    local row=""
++    IFS= read -r row < "$rec" 2>/dev/null || true
++    if [ "$row" = "$ref"$'\t'"$project"$'\t'"$type" ]; then
++      return 0
++    fi
++  fi
++
+   # Slow half, once: name the pane through the same primitive every other path
+   # uses, and -- the #1109 fix -- record this pane as the seat's placement. The
+   # `record` claim is legitimate here and only here among the label writers (see

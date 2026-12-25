@@ -1,0 +1,124 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
+from std.Path use refl, ◌≡◌
+
+-- One reachable seat, database and transport. An active writer or an
+-- opt-out is excluded by the caller. No model of message contents.
+data Bit : Type 0 where
+  off : Bit
+  on : Bit
+
+data Outcome : Type 0 where
+  accepted : Outcome
+  uncertain : Outcome
+  unsent : Outcome
+
+data Plan : Type 0 where
+  idle : Plan
+  defer : Plan
+  send : Plan
+
+-- The previous snapshot remains durable until an actual receipt.
+cursor : Outcome → ℕ → ℕ → ℕ
+cursor accepted old tip = tip
+cursor uncertain old tip = old
+cursor unsent old tip = old
+
+no-lost-position : (old tip : ℕ) → cursor uncertain old tip ≡ old
+unfolding cursor
+no-lost-position old tip = refl
+
+-- Different destination bypasses timers. New means unread past the
+-- effective cursor. hold requires unread at or below that cursor too.
+poll : Bit → Bit → Bit → Bit → Bit → Plan
+poll off previous same cooling young = idle
+poll on previous off cooling young = send
+poll on previous on on young = defer
+poll on on on off on = defer
+poll on off on off young = send
+poll on on on off off = send
+
+old-alone : (same cooling young : Bit) → poll off on same cooling young ≡ idle
+unfolding poll
+old-alone same cooling young = refl
+
+new-target : (previous cooling young : Bit) → poll on previous off cooling young ≡ send
+unfolding poll
+new-target previous cooling young = refl
+
+retry-delay : (previous young : Bit) → poll on previous on on young ≡ defer
+unfolding poll
+retry-delay previous young = refl
+
+retry-progress : (previous : Bit) → poll on previous on off off ≡ send
+unfolding poll
+retry-progress off = refl
+retry-progress on = refl
+
+first-read : (young : Bit) → poll on off on off young ≡ send
+unfolding poll
+first-read young = refl
+
+-- A receipt cannot distinguish an unseen notification from a seen one.
+-- A receipt is not a recipient acknowledgement.
+observed : Bit → Outcome
+observed seen = accepted
+
+indistinguishable : observed on ≡ observed off
+unfolding observed
+indistinguishable = refl
+
+-- Wall time is unconstrained. The process tick only advances.
+advance : ℕ → ℕ → ℕ → ℕ
+advance t elapsed wall = t + elapsed
+
+expired : (deadline t elapsed wall : ℕ) →
+  deadline ≤ t → deadline ≤ advance t elapsed wall
+unfolding advance
+expired deadline t elapsed wall h = omega
+
+-- Current v1.9.5 behavior: the durable cursor follows the seat.
+seat-scan : Bit → Bit → Bit
+seat-scan same fresh = fresh
+
+no-replay : (same cooling young : Bit) →
+  poll (seat-scan same off) on same cooling young ≡ idle
+unfolding seat-scan
+no-replay same cooling young = old-alone same cooling young
+
+-- The patch transfers an unread notification. Only a known
+-- different session resets the scan. A transport reconnect is not a handoff.
+scan : Bit → Bit → Bit → Bit
+scan on prior fresh = fresh
+scan off on fresh = on
+scan off off fresh = fresh
+
+handoff : (fresh cooling young : Bit) →
+  poll (scan off on fresh) on off cooling young ≡ send
+unfolding scan poll
+handoff fresh cooling young = refl
+
+quiet : (prior cooling young : Bit) →
+  poll (scan on prior off) prior on cooling young ≡ idle
+unfolding scan poll
+quiet prior cooling young = refl
+
+-- One attempt of unknown outcome. No claim of exactly-once I/O.
+data Window : Type 0 where
+  before : Window
+  reached : Window
+
+cooldown : Outcome → Window → Bit
+cooldown uncertain before = on
+cooldown uncertain reached = off
+cooldown accepted t = off
+cooldown unsent t = off
+
+no-immediate-repeat : (old young : Bit) →
+  poll on old on (cooldown uncertain before) young ≡ defer
+unfolding cooldown poll
+no-immediate-repeat old young = refl
+
+resume-on-next-eligible-poll : (old : Bit) →
+  poll on old on (cooldown uncertain reached) off ≡ send
+unfolding cooldown
+resume-on-next-eligible-poll old = retry-progress old

@@ -1,0 +1,19 @@
+:root{color-scheme:dark;font:14px/1.5 system-ui,sans-serif;color:#e6f2fc;background:#07131f;--mint:#70e6cb;--dim:#9bb3c8}
+*{box-sizing:border-box}body,h1,h2,p{margin:0}main{padding:16px;max-width:1260px;margin:auto}
+header,.bar,.line,button{display:flex;align-items:center;justify-content:space-between;gap:8px}
+header>div,.line>b,.grid>*{min-width:0}small{font:bold 11px monospace;letter-spacing:2px;color:var(--mint)}
+h1{font-size:23px;letter-spacing:-.4px}h2{font-size:15px}h1,b,summary,p,button{overflow-wrap:anywhere}
+p,footer,time,.state{font-size:12px;color:var(--dim)}#info,footer,#note{margin-top:9px}
+section{padding:14px;border-radius:15px;background:#102133;border:1px solid #263e52;margin-top:12px}
+#atlas{background:radial-gradient(ellipse at 50% 32%,#153247,#0b1929 65%)}
+#map{width:100%;display:block;margin:auto;max-width:485px}svg text{text-anchor:middle;fill:#f3f9ff;font-weight:650;paint-order:stroke;stroke:#0d1d2d;stroke-width:3px}
+button{color:inherit;background:#142b40;border:1px solid #325168;padding:7px 10px;border-radius:10px;font:inherit;cursor:pointer}
+button[hidden]{display:none}#language,#clear{flex-shrink:0;font-size:12px}
+button[aria-pressed=true],button:hover{border-color:var(--mint);color:var(--mint)}
+#people{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:5px}#people button{font-size:13px;text-align:left}
+[role=button],summary{cursor:pointer}g[role=button]:focus circle,.selected circle{stroke:white;stroke-width:2}
+.row{border-top:1px solid #284055;margin-top:10px;padding-top:9px}time,.state{flex-shrink:0}.alert,.blocked{color:#ffb584}.working{color:var(--mint)}
+summary{color:#c5dae8;margin-top:4px}details p{white-space:pre-wrap;max-height:12em;overflow:auto;padding:8px;background:#0b1929}
+@media(min-width:760px){.grid{display:grid;grid-template-columns:1.2fr 1fr;gap:14px;align-items:start}}
+@media(max-width:360px){main{padding:8px}section{padding:10px}}
+@media(prefers-reduced-motion:no-preference){.pulse{stroke-dasharray:4 12;animation:stream 2s linear infinite}@keyframes stream{to{stroke-dashoffset:-32}}}

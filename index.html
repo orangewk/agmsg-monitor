@@ -146,6 +146,12 @@ summary:focus-visible,button:focus-visible{outline:2px solid #98eeda}
 .refs:not(:empty){margin:6px 0}
 .refs a,.refs b{color:#a3d7ff;overflow-wrap:anywhere}
 .refs a{padding:8px 0}
+.chatLink.workLink{display:block;margin:0;padding:6px 0;white-space:normal;color:inherit;font-weight:inherit;border:none;background:none}
+.workLink .jump{display:flex;min-height:44px;align-items:center;color:#82efd4;font-weight:600}
+.workLink.claude .jump{color:#ffbf94}
+.workLink[aria-disabled] .jump{font-size:0}
+.workLink[aria-disabled] .jump::after{content:'会話の接続先を更新 ↻';font-size:14px}
+#history .chatLink{min-width:0;white-space:normal;padding:0 3px;margin:0;font-size:13px}
 </style>
 <main>
 <header><strong><span>↗</span> agmsg</strong><small>配信モニター</small>
@@ -165,8 +171,14 @@ summary:focus-visible,button:focus-visible{outline:2px solid #98eeda}
 </div>
 <section id="actions">
 <div class="row"><h2>あなたが動かせる仕事</h2><small class="push" id="actionCount">確認中</small></div>
+<small>依頼の本文をタップすると、現在の担当者の会話が開きます。</small>
 <div id="actionList"></div>
 <small id="actionStatus"></small>
+<div id="blocks"></div>
+<details id="progress" hidden><summary id="progressTitle"></summary>
+<small>会話とローカルの統合履歴から推定しました。手動の「対応済み」とは別に表示します。</small>
+<div id="progressList"></div></details>
+<details><summary id="coverageTitle">観測範囲</summary><small id="coverage"></small></details>
 <details id="actionLog" hidden><summary>入力後の動き · 直近24時間</summary>
 <small>会話ごとに直近の1件を表示。入力の内容や作業の完了は判定しません。</small>
 <div id="actionHistory"></div></details>
@@ -177,7 +189,7 @@ summary:focus-visible,button:focus-visible{outline:2px solid #98eeda}
 <div id="waiting"></div>
 <details><summary id="archiveCount">対応済み</summary><div id="archive"></div></details>
 <small>「対応済み」はこの地図に記録されます。承認や返信は呼び出し元で行ってください。</small>
-<small>判断待ちは __RECIPIENT__ 宛ての未対応のうち、【承認】【判断】【質問】【相談】で始まる連絡です。会話リンクは現在の担当者を示します。</small>
+<small>判断待ちは __RECIPIENT__ 宛ての未対応のうち、【承認】【判断】【質問】【相談】【依頼】【確認】で始まる連絡や、末尾が質問の連絡です。会話リンクは現在の担当者を示します。</small>
 </details>
 <div id="content" hidden>
 <details id="flow">
@@ -185,14 +197,14 @@ summary:focus-visible,button:focus-visible{outline:2px solid #98eeda}
 <div id="flowList"></div>
 <details id="extraFlags" hidden><summary id="extraTitle"></summary><div id="moreFlags"></div></details>
 <small id="flowStatus" role="status"></small>
-<small>未読は宛先ごとにまとめ、最も古い未読が15分以上なら表示します。双方に未読がある場合は1組にまとめます。返信待ちは直近100通・24時間以内の依頼や質問に15分以上、相手から連絡がない場合です。別の場所での返信は分かりません。</small>
+<small>未読は宛先ごとにまとめ、最も古い未読が15分以上なら表示します。双方に未読がある場合は1組にまとめます。返信待ちは直近100通以内の依頼や質問に15分以上、相手から連絡がない場合です。別の場所での返信は分かりません。</small>
 </details>
 <details id="loops">
 <summary id="loopTitle">空振りループを確認中</summary>
 <div id="loopList"></div>
 <div id="repeatList"></div>
-<small id="coverage"></small>
-<small>空振りは直近24時間・各会話の末尾8 MiBで、通知後の受信箱が3回連続で空だった場合です。同文の反復は15分以内に同じ相手へ同じ内容を3回送った場合です。</small>
+<small id="loopCoverage"></small>
+<small>空振りは直近24時間・各会話の読み取り範囲で、通知後の受信箱が3回連続で空だった場合です。同文の反復は15分以内に同じ相手へ同じ内容を3回送った場合です。</small>
 </details>
 <details id="auto">
 <summary id="autoTitle">通知の自動集約を確認中</summary>
@@ -242,9 +254,46 @@ summary:focus-visible,button:focus-visible{outline:2px solid #98eeda}
 </div>
 </div>
 </div>
-<footer>agmsg195 · このPCと iPhone　／　15秒ごとに更新　／　時刻は日本時間</footer>
+<details id="desktopLink" hidden><summary>agmsg Desktop と接続</summary>
+<p>「全チーム」ペインにチーム名と集計値を共有します。新しいコードを発行すると前の接続は切れます。</p>
+<div class="row"><button id="issueCode">接続コードを発行</button><button id="revokeCode">接続を解除</button>
+<input id="pairCode" readonly hidden aria-label="接続コード"><button id="copyCode" hidden>コピー</button></div>
+<small id="pairState" role="status"></small></details>
+<footer>agmsg · このPCと iPhone　／　15秒ごとに更新　／　時刻は日本時間</footer>
 </main>
 <script>
+if(location.origin==='http://127.0.0.1:19580'){
+  const get=id=>document.getElementById(id)
+  get('desktopLink').hidden=false
+  let timeout
+  const clear=()=>{
+    clearTimeout(timeout)
+    get('pairCode').value=''
+    get('copyCode').hidden=get('pairCode').hidden=true
+  }
+  async function change(op){
+    clear()
+    get('issueCode').disabled=get('revokeCode').disabled=true
+    try{
+      const r=await fetch('/bridge/'+op,{method:'POST',headers:{'X-Monitor':'1'},signal:AbortSignal.timeout(5000)})
+      if(!r.ok) throw Error()
+      if(op==='code'){
+        get('pairCode').value=(await r.json()).code
+        get('copyCode').hidden=get('pairCode').hidden=false
+        timeout=setTimeout(()=>{clear();get('pairState').textContent='コードの表示を終了しました。'},120000)
+      }
+      get('pairState').textContent=op==='code'?'2分以内に一度だけ使えます。接続は最長8時間です。':'接続を解除しました。'
+    }catch{get('pairState').textContent='操作を確認できません。再試行してください。'}
+    finally{get('issueCode').disabled=get('revokeCode').disabled=false}
+  }
+  get('issueCode').onclick=()=>change('code')
+  get('revokeCode').onclick=()=>change('revoke')
+  get('copyCode').onclick=async()=>{
+    try{await navigator.clipboard.writeText(get('pairCode').value);clear();get('pairState').textContent='コピーしました。全チームの接続欄に貼り付けてください。'}
+    catch{get('pairCode').select()}
+  }
+}
+
 const byId = id => document.getElementById(id)
 const clock = new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit',second:'2-digit'})
 const day = new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',month:'numeric',day:'numeric'})
@@ -262,9 +311,13 @@ function el(tag,text,style=''){
   node.className=style
   return node
 }
+function teamLabel(team){
+  const label=snapshot?.teamLabels?.[team]
+  return typeof label==='string'&&label.trim()?label.trim():team
+}
 function options(id,values,selected){
   const control=byId(id)
-  control.replaceChildren(...values.map(value=>new Option(value||'全員',value)))
+  control.replaceChildren(...values.map(value=>new Option(id==='team'?teamLabel(value):value||'全員',value)))
   if(values.includes(selected)) control.value=selected
 }
 let snapshot
@@ -477,7 +530,7 @@ function chatLink(seat){
   if(currentSeat(seat)) link.href=seat.chat
   else link.setAttribute('aria-disabled','true')
   link.rel='noreferrer noopener'
-  link.setAttribute('aria-label',seat.team+' の '+seat.name+' の会話を '+seat.label+' で開く')
+  link.setAttribute('aria-label',teamLabel(seat.team)+' の '+seat.name+' の会話を '+seat.label+' で開く')
   link.onclick=event=>{
     if(!currentSeat(seat)||!link.hasAttribute("href")){
       event.preventDefault()
@@ -500,6 +553,18 @@ function chatFor(team,name){
   const matches=snapshot?.daemon?.seats.filter(s=>s.team===team&&s.name===name&&s.chat)||[]
   return matches.length===1?matches[0]:null
 }
+function workLink(seat,...content){
+  if(!seat?.chat){
+    const info=el('div','')
+    info.append(...content,el('small','会話の接続先を特定できません'))
+    return info
+  }
+  const link=chatLink(seat)
+  link.classList.add('workLink')
+  link.removeAttribute('aria-label')
+  link.replaceChildren(...content,el('span',seat.label+' で会話を開く ↗','jump'))
+  return link
+}
 function flagRow(f){
   const article=el('article','','flagRow')
   const label={unread:'未読 '+f.count+' 通',mutual:'双方に未読 · 相互待ちの可能性',reply:'返信待ちの可能性',repeat:'同じ内容を3回送信'}[f.kind]
@@ -509,9 +574,10 @@ function flagRow(f){
   row.append(el('b',label,'warn'),el('small',age,'push'))
   article.append(row,el('div',(f.sources?.join('、')||f.from)+(f.kind==='mutual'?' ↔ ':' → ')+f.to,'name'))
   const actions=el('div','','row')
+  if(f.active) article.append(el('small','未読の後に送信あり。対応状況は未確認です。'))
   const name=f.kind==='repeat'?f.from:f.to
-  const detail=el('button',f.team+' ↗')
-  detail.setAttribute('aria-label',f.team+' の地図で '+name+' を表示')
+  const detail=el('button',teamLabel(f.team)+' ↗')
+  detail.setAttribute('aria-label',teamLabel(f.team)+' の地図で '+name+' を表示')
   detail.onclick=async()=>{
     await enterTeam(f.team)
     if(!wide&&snapshot.team===f.team){
@@ -543,30 +609,36 @@ function showFlow(){
     if(flag.kind!=='unread'){waits.push(flag);continue}
     const key=JSON.stringify([flag.team,flag.to])
     const group=recipients.get(key)
-    if(group){group.sources.push(flag.from);group.count+=flag.count}
+    if(group){group.active||=flag.active;group.sources.push(flag.from);group.count+=flag.count}
     else{
       const entry={...flag,sources:[flag.from]}
       recipients.set(key,entry)
       waits.push(entry)
     }
   }
+  const active=waits.filter(f=>f.kind==='unread'&&f.active)
+  const stalled=waits.length-active.length
   const repeats=flags.filter(f=>f.kind==='repeat')
   const key=JSON.stringify(waits.map(f=>[f.team,f.kind,f.from,f.to,f.at]))
   if(key!==flowKey) byId('flow').open=waits.length>0
   flowKey=key
   byId('flow').classList.toggle('active',!!waits.length)
-  const unread=groups.some(g=>Number.isFinite(g.unread))?groups.reduce((n,g)=>n+(g.unread||0),0):'—'
+  const unreadTotal=groups.reduce((n,g)=>n+(g.unread||0),0)
+  const unread=unreadTotal||(!flowError&&groups.length&&groups.every(g=>Number.isFinite(g.unread))&&
+    snapshot?.teams.every(team=>groups.some(g=>g.team===team))?0:'—')
   const mark=flowError||failed.length?'*':''
-  byId('stuck').textContent=flowData?(waits.length||unread!=='—'?waits.length:'—')+mark:flowError?'—':'…'
-  byId('flowTitle').textContent=flowData?'詰まり候補 '+(waits.length||unread!=='—'?waits.length:'—')+' 件　未読 '+unread+' 通'+(mark?' · 一部未確認':''):flowError?'詰まりの取得に失敗':'全チームの未読と返信を確認中…'
+  const stallCount=stalled||(!mark&&unread!=='—'?0:'—')
+  byId('stuck').textContent=flowData?String(stallCount)+mark:flowError?'—':'…'
+  byId('flowTitle').textContent=flowData?'詰まり候補 '+stallCount+' 件'+(active.length?' · 送信あり '+active.length+' 人':'')+'　未読 '+unread+' 通'+(mark?' · 一部未確認':''):flowError?'詰まりの取得に失敗':'全チームの未読と返信を確認中…'
+  waits.sort((a,b)=>Number(!!a.active)-Number(!!b.active))
   byId('flowList').replaceChildren(...waits.slice(0,3).map(flagRow))
   byId('extraFlags').hidden=waits.length<=3
   byId('extraTitle').textContent='残り '+Math.max(0,waits.length-3)+' 件を表示'
   byId('moreFlags').replaceChildren(...waits.slice(3).map(flagRow))
   byId('repeatList').replaceChildren(...repeats.map(flagRow))
-  byId('flowStatus').textContent=flowError?'取得失敗。前回分があれば表示しています。':!flowData?'':clock.format(flowData.at)+' 確認'+(failed.length?'　未確認 '+failed.join('、'):'　全チーム確認済み')
-  const incomplete=snapshot?.daemon?.seats.some(s=>'inboxScan' in s&&(!s.inboxScan||s.inboxScan.partial))
-  byId('atAGlance').textContent=[callPartial?'__RECIPIENT__ 宛て':'',flowError?'詰まり':flowData&&failed.length?failed.join('、'):'',incomplete||!snapshot?.daemon?'空振り':''].filter(Boolean).join('・').replace(/^(.+)$/,'* 一部未確認　$1')
+  byId('flowStatus').textContent=flowError?'取得失敗。前回分があれば表示しています。':!flowData?'':clock.format(flowData.at)+' 確認'+(failed.length?'　未確認 '+failed.map(teamLabel).join('、'):'　agmsgの集計完了')
+  const incomplete=snapshot?.daemon?.seats.some(s=>'inboxScan' in s&&(!s.inboxScan||s.inboxScan.partial||s.inboxScan.gaps))
+  byId('atAGlance').textContent=[callPartial?'__RECIPIENT__ 宛て':'',flowError?'詰まり':flowData&&failed.length?failed.map(teamLabel).join('、'):'',incomplete||!snapshot?.daemon?'空振り':''].filter(Boolean).join('・').replace(/^(.+)$/,'* 一部未確認　$1')
   return repeats
 }
 function showLoops(service){
@@ -583,7 +655,7 @@ function showLoops(service){
   guardList.replaceChildren(el('small',status,running?'good':'warn'))
   for(const s of guards.filter(s=>s.inboxGuard.count)){
     const g=s.inboxGuard
-    guardList.append(el('small',s.team+' / '+s.name+'　'+g.count+' 回 · '+day.format(g.last)+' '+clock.format(g.last)+(g.holding?' · 集約中':'')))
+    guardList.append(el('small',teamLabel(s.team)+' / '+s.name+'　'+g.count+' 回 · '+day.format(g.last)+' '+clock.format(g.last)+(g.holding?' · 集約中':'')))
   }
   guardList.append(el('small','前回分が未読の間は追加通知をまとめます。既読後または最長3分後に、残っている新着だけを通知します。'))
   const hits=seats.filter(s=>s.inboxScan?.alert).sort((a,b)=>b.inboxScan.alert.last-a.inboxScan.alert.last)
@@ -597,16 +669,20 @@ function showLoops(service){
   byId('loopTitle').textContent='空振りループ　'+(!service||!read?'判定不可':hits.length+' 件'+(hits.length?' 検出':''))
     +(read<seats.length?' · 未取得 '+(seats.length-read)+' 件':'')
     +' · 同文反復 '+(flowData?repeats.length+' 件':'未確認')
-  const uncertain=partial||read<seats.length||flowError||!flowData||flowData.groups.some(g=>!g.messages)
+  const gaps=seats.filter(s=>s.inboxScan?.gaps)
+  const pending=seats.filter(s=>s.inboxScan?.running)
+  const uncertain=gaps.length||partial||read<seats.length||flowError||!flowData||flowData.groups.some(g=>!g.messages)
   byId('issues').textContent=!read&&!flowData?'—':(hits.length+repeats.length)+(uncertain?'*':'')
-  byId('coverage').textContent='Codex / Claude Code　記録取得 '+read+' / '+seats.length+' 件'+(partial?'（一部判定できない記録あり '+partial+' 件）':'')
+  byId('loopCoverage').textContent='Codex / Claude Code　記録取得 '+read+' / '+seats.length+' 件'+(partial?'（一部判定できない記録あり '+partial+' 件）':'')
+  byId('loopCoverage').textContent+=(gaps.length?'。直近24時間の受信箱確認で結果不明　'+gaps.map(s=>s.name+' '+s.inboxScan.gaps+'件').join('、'):'')+
+    (pending.length?'。結果待ち　'+pending.map(s=>s.name).join('、'):'')
   byId('loopList').replaceChildren(...hits.map(seat=>{
     const {start,last,count,latest}=seat.inboxScan.alert
     const item=el('div','','item')
     const row=el('div','','row')
     row.append(el('span',seat.name,'name'),el('b',count+' 回連続'))
     if(seat.chat) row.append(chatLink(seat))
-    item.append(row,el('small',seat.team+' · '+(latest?'直近の確認で検出':'過去の検出')))
+    item.append(row,el('small',teamLabel(seat.team)+' · '+(latest?'直近の確認で検出':'過去の検出')))
     item.append(el('small',day.format(start)+' '+clock.format(start)+' 〜 '+(day.format(start)===day.format(last)?'':day.format(last)+' ')+clock.format(last)))
     return item
   }))
@@ -617,7 +693,7 @@ function showChats(service){
   byId('chatList').replaceChildren(...seats.map(seat=>{
     const row=el('div','','row item')
     const info=el('div','')
-    info.append(el('div',seat.name,'name'),el('small',seat.team))
+    info.append(el('div',seat.name,'name'),el('small',teamLabel(seat.team)))
     row.append(info,chatLink(seat))
     return row
   }))
@@ -639,9 +715,16 @@ function historyList(){
   byId('summary').textContent=events?'直近の送信から '+events.length+' 件':'履歴を取得できません'
   const list=byId('history')
   list.replaceChildren()
+  function participant(name){
+    const target=chatFor(snapshot.team,name)
+    if(!target) return el('span',name,'name')
+    const link=chatLink(target)
+    link.textContent=name+' ↗'
+    return link
+  }
   for(const event of events||[]){
     const row=el('div','','flow item')
-    row.append(el('time',timestamp(event.at)),el('span',event.from,'name'),el('span','→','good'),el('span',event.to,'name'))
+    row.append(el('time',timestamp(event.at)),participant(event.from),el('span','→','good'),participant(event.to))
     list.append(row)
   }
 }
@@ -676,7 +759,7 @@ function drawSky(){
     const recent=data?.messages?.filter(m=>data.at-date(m.at)>=0&&data.at-date(m.at)<3600000)
     const x=single?180:90+180*(index%2)
     const y=single?116:79+184*Math.floor(index/2)
-    const group=svg(sky,'g',{role:'button',tabindex:0,'aria-label':team,transform:'translate('+x+' '+y+')'})
+    const group=svg(sky,'g',{role:'button',tabindex:0,'aria-label':teamLabel(team),transform:'translate('+x+' '+y+')'})
     svg(group,'rect',{x:-86,y:-68,width:172,height:176,fill:'transparent'})
     const radius=single?70:44
     const hue=['#66ead4','#9ab8ff','#ffc28c','#d9a7ff'][index%4]
@@ -712,7 +795,7 @@ function drawSky(){
       svg(point,'title',{}).textContent=person.name
     })
     const label=svg(group,'text',{y:radius+32,'font-size':15,'font-weight':700})
-    label.textContent=team
+    label.textContent=teamLabel(team)
     if(label.getComputedTextLength()>164){
       label.setAttribute('textLength',164)
       label.setAttribute('lengthAdjust','spacingAndGlyphs')
@@ -770,7 +853,7 @@ async function enterTeam(team,x=.5,y=.5){
   try{
     const cached=summaries.get(team)
     const data=cached&&Date.now()-cached.at<=15000?
-      {...cached,daemon:snapshot.validUntil>Date.now()?snapshot.daemon:null,validUntil:snapshot.validUntil,teams:snapshot.teams}:
+      {...cached,daemon:snapshot.validUntil>Date.now()?snapshot.daemon:null,validUntil:snapshot.validUntil,teams:snapshot.teams,teamLabels:snapshot.teamLabels}:
       await requestTeam(team)
     if(data.team!==team) throw Error()
     setView(false)
@@ -832,7 +915,7 @@ function render(data){
   if(data.validUntil) routeTimer=setTimeout(invalidateRoutes,Math.max(0,data.validUntil-Date.now()))
   const {daemon,validUntil,...feed}=data
   summaries.set(data.team,feed)
-  byId('detailTab').textContent=data.team+' の地図'
+  byId('detailTab').textContent=teamLabel(data.team)+' の地図'
   byId('content').hidden=false
   options('team',['',...data.teams],wide?'':data.team)
   byId('team').options[0].text='全社'
@@ -841,6 +924,7 @@ function render(data){
   showLoops(service)
   showChats(service)
   showDecisions()
+  renderCallRows()
   const live=service?.text.startsWith('agmsgd is running')
   byId('state').textContent=live?'●  agmsgd 稼働中':'●  agmsgd 状態要確認'
   byId('state').className=live?'good':'warn'
@@ -861,14 +945,14 @@ function render(data){
   for(const member of data.members||[]){
     if(!seats.some(s=>s.name===member.name)) entries.push({name:member.name,label:member.types.join(' / ')})
   }
-  byId('count').textContent=service?seats.filter(s=>s.state==='addressable').length+' 件が宛先解決済み':'取得不可'
+  byId('count').textContent=service?seats.filter(s=>s.state==='addressable'&&!s.routeIssue).length+' 件が宛先解決済み':'取得不可'
   for(const seat of entries){
     const row=el('div','','row item')
     const info=el('div','')
     info.append(el('div',seat.name,'name'),el('small',seat.label))
     const labels={addressable:'宛先解決済み',pending:'保留',unavailable:'利用不可',notified:'通知済み'}
-    const label=seat.label==='agmsg-app'?'人間用の宛先':labels[seat.state]||seat.state||(service?'配信先情報なし':'取得不可')
-    const tone=!seat.state?'muted':['addressable','notified'].includes(seat.state)?'good':'warn'
+    const label=routeReasons[seat.routeIssue]||(seat.label==='agmsg-app'?'人間用の宛先':labels[seat.state]||seat.state||(service?'配信先情報なし':'取得不可'))
+    const tone=seat.routeIssue?'warn':!seat.state?'muted':['addressable','notified'].includes(seat.state)?'good':'warn'
     row.append(info,el('span','● '+label,'push '+tone))
     if(seat.chat) row.append(chatLink(seat))
     if(seat.reason) row.append(el('small',seat.reason==='inbox_coalesced'?'前回の通知が未読のため追加通知を集約中':seat.reason))
@@ -928,47 +1012,67 @@ function pullLinks(refs){
   }
   return row
 }
+const routeReasons={pipe_missing:'通知先が消失',ambiguous:'会話が複数一致',no_session:'稼働会話と一致せず',no_route:'通知先を確認できず',unverified:'通信先の照合不可',read_failed:'記録の読取失敗',no_transcript:'会話記録を特定できず'}
 function showDecisions(){
   const now=Date.now()
   const seats=snapshot?.daemon?.seats.filter(s=>s.label==='Codex'||s.label==='Claude Code')||[]
   const visible=seats.filter(s=>s.inboxScan?.decisions)
   const partial=visible.some(s=>s.inboxScan.partial)||visible.length<seats.length||!seats.length
-  const requests=openCalls().filter(c=>decisionTag.test(c.body)).sort((a,b)=>date(a.at)-date(b.at))
-  const inferred=[],recent=[],seen=new Set()
+  const progressed=openCalls().filter(c=>decisionTag.test(c.body)&&c.evidence)
+  const requests=openCalls().filter(c=>decisionTag.test(c.body)&&!c.evidence).sort((a,b)=>date(a.at)-date(b.at))
+  const inferred=[],recent=[],blocked=[],integrated=[],seen=new Set()
   for(const seat of visible){
     if(seat.chat && seen.has(seat.chat)) continue
     if(seat.chat) seen.add(seat.chat)
-    const {pending,last}=seat.inboxScan.decisions
+    const {pending,last,responding}=seat.inboxScan.decisions
+    if(responding) blocked.push({seat,...responding,reason:'入力あり · 結果未確認',at:responding.reply})
+    for(const b of seat.inboxScan.decisions.blocks||[]) (b.integrated?integrated:blocked).push({seat,...b})
     if(pending) inferred.push({seat,...pending})
     if(last) recent.push({seat,...last})
   }
-  const identity=s=>s.team+' / '+s.name
+  const identity=s=>teamLabel(s.team)+' / '+s.name
   const box=byId('actionList')
   box.replaceChildren(...requests.map(callRow))
   for(const item of inferred.sort((a,b)=>a.at-b.at)){
     const card=el('article','','item')
     const head=el('div','','row')
     head.append(el('b','推定 · '+item.reason,'warn'),el('small',duration(now-item.at)+'前','push'))
-    const foot=el('div','','row')
-    foot.append(el('span',identity(item.seat)),item.seat.chat?chatLink(item.seat):el('small','会話リンクなし','push'))
-    card.append(head,pullLinks(item.refs),foot)
+    card.append(workLink(item.seat,head,el('small',identity(item.seat))),pullLinks(item.refs))
     box.append(card)
   }
+  const blockCard=b=>{
+    const card=el('article','','item')
+    card.append(workLink(b.seat,el('b',b.integrated?'統合を確認 · '+identity(b.seat):b.reason+' · '+identity(b.seat),b.integrated?'':'warn'),
+      el('small',b.integrated?timestamp(b.integrated)+'　ローカルの origin/dev':duration(now-b.at)+'前の報告'+(b.integrated===null?' · 統合履歴の取得失敗':''))),pullLinks(b.refs))
+    return card
+  }
+  byId('blocks').replaceChildren(...(blocked.length?[el('h3','保留・経過確認 '+blocked.length+' 件'),...blocked.sort((a,b)=>a.at-b.at).map(blockCard)]:[]))
+  const count=progressed.length+integrated.length
+  byId('progress').hidden=!count
+  byId('progressTitle').textContent='進展の記録 '+count+' 件 · 要確認'
+  byId('progressList').replaceChildren(...progressed.map(callRow),...integrated.map(blockCard))
+  const missing=seats.filter(s=>!s.inboxScan?.decisions).map(s=>identity(s)+'（'+(routeReasons[s.routeIssue]||'原因未確認')+'）')
+  const partialSeats=visible.filter(s=>s.inboxScan.partial).map(identity)
+  const unseen=snapshot?.daemon?.unseen
+  const limited=visible.filter(s=>s.inboxScan.limited).length
+  byId('coverageTitle').textContent='登録 '+seats.length+' · 読取 '+(visible.length-partialSeats.length)+' · 一部 '+partialSeats.length+' · 取得不可 '+missing.length+' · 対象外のCodex '+(unseen??'—')
+  byId('coverage').textContent=(missing.length?'取得不可　'+missing.join('、')+'。':'')+(partialSeats.length?'一部のみ　'+partialSeats.join('、')+'。':'')+
+    '直近24時間に更新された未アーカイブのCodexアプリ・CLI会話のうち、現在の通知先で確認できない件数を対象外としています。未登録のClaude会話と別掲示板は集計外です。各チームの交信は直近100通。会話の冒頭を含まないもの '+limited+' 件。'
   const total=requests.length+inferred.length
-  const explicit=callsLoaded&&(callsCovered||requests.length)?requests.length:'—'
-  const estimated=visible.length&&(!visible.every(s=>s.inboxScan.partial)||inferred.length)?inferred.length:'—'
+  const explicit=requests.length||(callsLoaded&&callsCovered&&!callPartial?0:'—')
+  const estimated=inferred.length||(partial?'—':0)
   const mark=partial||callPartial||!callsLoaded?'*':''
   byId('decisions').textContent=explicit+'/'+estimated+mark
   byId('actionCount').textContent='依頼 '+explicit+' · 推定 '+estimated
-  byId('actionStatus').textContent='会話 '+visible.length+'/'+seats.length+' 件を確認'+(partial?'（一部未確認）':'')+
+  byId('actionStatus').textContent='会話 '+visible.length+'/'+seats.length+' 件を取得'+(partial?'（一部未確認）':'')+
     (callsFailed?' · 直接の依頼を取得できません'+(callsLoaded?'（前回分）':''):!callsLoaded?' · 直接の依頼を確認中':callPartial?' · 直接の依頼に未確認あり':'')+
-    (total?(requests.length&&inferred.length?'。同じ案件が両方に出ることがあります。':'。'):'。'+(mark?'確認できた範囲で候補なし。':'候補なし。'))
+    (total?(requests.length&&inferred.length?'。同じ案件が両方に出ることがあります。':'。'):'。'+(mark?'未確認の範囲があります。':'候補なし。'))
   const log=byId('actionLog')
   log.hidden=!recent.length
   byId('actionHistory').replaceChildren(...recent.sort((a,b)=>b.action-a.action).map(item=>{
     const card=el('article','','item')
-    card.append(el('b',identity(item.seat)+' · '+item.reason),
-      el('small',timestamp(item.at)+' に確認 → '+duration(item.reply-item.at)+'後に入力 → '+duration(item.action-item.reply)+'後にツール呼び出し'),
+    card.append(workLink(item.seat,el('b',identity(item.seat)+' · '+item.reason),
+      el('small',timestamp(item.at)+' に確認 → '+duration(item.reply-item.at)+'後に入力 → '+duration(item.action-item.reply)+'後にツール呼び出し')),
       pullLinks(item.refs))
     return card
   }))
@@ -979,9 +1083,14 @@ function callRow(item){
   const kind=item.body.match(/^【(異常|承認|判断|質問|相談|依頼|確認|完了)】/)?.[1]||'連絡'
   const elapsed=duration(Date.now()-date(item.at))
   const age=elapsed==='不明'?'時刻不明':elapsed+'前'
-  article.append(el('b',(decisionTag.test(item.body)?'依頼 · ':'')+kind+'　'+item.from,kind==='異常'?'urgent':''),
-    el('small',item.team+'　'+timestamp(item.at)+'　'+age),
-    el('div',item.body.replace(/^【(異常|承認|判断|質問|相談|依頼|確認|完了)】/,'').trim()||kind,'message'))
+  article.append(workLink(chatFor(item.team,item.from),el('b',(decisionTag.test(item.body)?'依頼 · ':'')+kind+'　'+item.from,kind==='異常'?'urgent':''),
+    el('small',teamLabel(item.team)+'　'+timestamp(item.at)+'　'+age),
+    el('div',item.body.replace(/^【(異常|承認|判断|質問|相談|依頼|確認|完了)】/,'').trim()||kind,'message')))
+  if(item.evidence&&!item.done){
+    const e=item.evidence
+    if(e.source==='git') article.append(el('small',timestamp(e.integrated)+'　origin/'+e.branch+' でマージを確認。配備状況は未確認です。'))
+    else article.append(el('small',timestamp(e.reply)+' 入力 → '+timestamp(e.action)+' 操作 → '+timestamp(e.at)+' 関連する完了報告'+(e.integrated?' → '+timestamp(e.integrated)+' 統合を確認':e.integrated===null?' · 統合履歴の取得失敗':'')),pullLinks(e.refs))
+  }
   if(decisionTag.test(item.body)){
     article.append(pullLinks(item.body.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*\b|\bPR\s*#\d+/gi)??[]))
   }
@@ -1004,14 +1113,14 @@ function callRow(item){
   }
   const controls=el('div','','row')
   controls.append(action)
-  const current=chatFor(item.team,item.from)
-  if(current&&!item.done){
-    controls.append(el('small','現在の担当者'),chatLink(current))
-  }
-  if(!current&&!item.done) controls.append(el('small','会話リンクなし'))
   article.append(controls)
-  if(!item.done&&decisionTag.test(item.body)) article.append(el('small','承認や返信は会話から。「対応済み」は記録のみ。'))
+  if(!item.done&&!item.evidence&&decisionTag.test(item.body)) article.append(el('small','承認や返信は会話から。「対応済み」は記録のみ。'))
   return article
+}
+function renderCallRows(pending=openCalls().filter(c=>!decisionTag.test(c.body)),done=calls.filter(c=>c.done)){
+  byId('waiting').replaceChildren(...pending.map(callRow))
+  byId('archiveCount').textContent='対応済み '+done.length+'件'
+  byId('archive').replaceChildren(...done.map(callRow))
 }
 let priorCalls=''
 function showCalls(){
@@ -1026,9 +1135,7 @@ function showCalls(){
   byId('calls').classList.toggle('active',pending.length>0)
   byId('badge').textContent='__RECIPIENT__ 宛ての他の連絡 '+pending.length+' 件'+(urgent?'　異常 '+urgent+' 件':'')+(reports?'　完了報告 '+reports+' 件':'')+(callPartial?' · 一部未確認':'')
   document.title=(pending.length?'('+pending.length+') ':'')+'agmsg · 配信モニター'
-  byId('waiting').replaceChildren(...pending.map(callRow))
-  byId('archiveCount').textContent='対応済み '+done.length+'件'
-  byId('archive').replaceChildren(...done.map(callRow))
+  renderCallRows(pending,done)
   if(!snapshot) return
   if(wide) drawSky()
   else historyList()
@@ -1038,13 +1145,13 @@ async function readCalls(){
   reading=true
   const start=revision
   try{
-    const result=await fetch('/calls',{headers:{'X-Monitor':'1'},signal:AbortSignal.timeout(45000)})
+    const result=await fetch('/calls',{headers:{'X-Monitor':'1'},signal:AbortSignal.timeout(150000)})
     if(!result.ok) throw Error()
     const data=await result.json()
     if(start!==revision) return
     const warnings=[]
-    if(data.failed.length) warnings.push('取得失敗（前回分を保持） '+data.failed.join(', '))
-    if(data.missing.length) warnings.push('__RECIPIENT__ 未登録 '+data.missing.join(', '))
+    if(data.failed.length) warnings.push('取得失敗（前回分を保持） '+data.failed.map(teamLabel).join(', '))
+    if(data.missing.length) warnings.push('__RECIPIENT__ 未登録 '+data.missing.map(teamLabel).join(', '))
     byId('callStatus').textContent=warnings.join(' ／ ')||'全チーム確認　'+clock.format(new Date())
     callsCovered=snapshot.teams.some(team=>!data.failed.includes(team)&&!data.missing.includes(team))
     callsFailed=false

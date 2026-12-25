@@ -1,5 +1,5 @@
 type Message={from:string,to:string,at:string,body?:string}
-type Flag={kind:'unread'|'mutual'|'reply'|'repeat',from:string,to:string,at:string,count:number}
+type Flag={kind:'unread'|'mutual'|'reply'|'repeat',from:string,to:string,at:string,count:number,active?:boolean}
 const minute=60000
 const threshold=15*minute
 const key=(a:string,b:string)=>JSON.stringify([a,b])
@@ -22,6 +22,7 @@ export function findFlags(messages:Message[]|null,unread:Message[]|null,now=Date
     }
   }
   for(const m of pending.values()){
+    if(messages?.some(e=>e.from===m.to&&Date.parse(e.at)>Date.parse(m.at)&&Date.parse(e.at)<=now)) m.active=true
     if(now-Date.parse(m.at)<threshold) continue
     const reverse=pending.get(key(m.to,m.from))
     if(reverse&&now-Date.parse(reverse.at)>=threshold){
@@ -30,7 +31,7 @@ export function findFlags(messages:Message[]|null,unread:Message[]|null,now=Date
     } else flags.push(m)
   }
   for(const m of [...(messages??[])].sort((a,b)=>Date.parse(a.at)-Date.parse(b.at))){
-    if(!eligible(m)||m.from===recipient||now-Date.parse(m.at)>86400000) continue
+    if(!eligible(m)||m.from===recipient) continue
     const id=key(m.from,m.to), reverse=key(m.to,m.from)
     asks.delete(reverse)
     repeats.delete(reverse)
@@ -40,7 +41,7 @@ export function findFlags(messages:Message[]|null,unread:Message[]|null,now=Date
     const prev=repeats.get(id)
     if(body&&prev?.text===body&&Date.parse(m.at)-Date.parse(prev.at)<=threshold) prev.count++
     else repeats.set(id,{text:body,at:m.at,count:1})
-    if(repeats.get(id)?.count===3) flags.push({kind:'repeat',from:m.from,to:m.to,at:m.at,count:3})
+    if(now-Date.parse(m.at)<=86400000&&repeats.get(id)?.count===3) flags.push({kind:'repeat',from:m.from,to:m.to,at:m.at,count:3})
   }
   for(const [id,m] of asks){
     const unread=pending.get(id)

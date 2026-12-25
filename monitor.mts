@@ -1,3 +1,4 @@
+import {bridge} from './bridge.mts'
 import { isIPv4 } from 'node:net'
 import { createServer, type RequestListener } from 'node:http'
 import { execFile } from 'node:child_process'
@@ -7,6 +8,8 @@ import { readdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { codexFile, inspectInbox } from './empty-inbox.mts'
+import { unseenThreads,integration,mergeProgress,confirmedMerge } from './tracking.mts'
+import { callEvidence, uniqueEvidence, type Decisions } from './decisions.mts'
 import { findFlags } from './agmsg-monitor/flow.mts'
 
 const host = '127.0.0.1'
@@ -20,7 +23,9 @@ if (tailHost!==undefined || phone!==undefined) {
 }
 const port = 19580
 const page = readFileSync(new URL('./index.html', import.meta.url),'utf8').replaceAll('__RECIPIENT__', recipient)
-const scripts = '~/.agents/skills/agmsg195/scripts/'
+const core=settings.core??(existsSync(join(homedir(),'.agents','skills','agmsg195','scripts','api.sh'))?'agmsg195':'agmsg')
+if(core!=='agmsg195'&&core!=='agmsg') throw Error('Unknown agmsg core')
+const scripts = '~/.agents/skills/'+core+'/scripts/'
 const bash = 'C:/Program Files/Git/bin/bash.exe'
 
 function run(command: string, args?: string[], timeout=15000): Promise<string> {
@@ -74,10 +79,19 @@ async function claudeLinks() {
   return links
 }
 
+let latestSeats:{checkedAt:number,seats:{team:string,name:string,inboxScan?:{decisions:Decisions}|null}[]}|undefined
+function evidenceFor(call:Call){
+  if(!latestSeats||Date.now()-latestSeats.checkedAt>30000) return
+  const matches=latestSeats.seats.filter(s=>s.team===call.team&&s.name===call.from&&s.inboxScan)
+  if(matches.length===1) return callEvidence(matches[0].inboxScan?.decisions,Date.parse(call.at),call.body)
+}
 async function status() {
   const checkedAt=Date.now()
   const data = JSON.parse(await run('agmsg daemon status --json'))
   const bridges = await claudeLinks()
+  // Enumerate pipe names without opening any endpoint or sending a probe.
+  const prefix='\\\\.\\pipe\\'
+  const pipes=process.platform==='win32'?await readdir(prefix).then(names=>new Set(names.map(n=>n.toLowerCase()))).catch(()=>null):null
   const seats = []
   const warnings = []
   for (const [key, label] of Object.entries({
@@ -89,6 +103,7 @@ async function status() {
     for (const seat of channel?.seats ?? []) {
       let chat: string | undefined
       let file: string | undefined
+      let routeIssue:string|undefined
       const dest=destination(seat.seat)
       if (data.text?.startsWith('agmsgd is running') &&
           channel.state === 'ok' && seat.state === 'addressable') {
@@ -99,22 +114,36 @@ async function status() {
         }
         if (key === 'claude_code_seats') {
           const bridge=bridges.get(seat.messaging_socket)
-          chat=bridge?.chat
-          file=bridge?.file
+          const socket=seat.messaging_socket
+          if(!socket) routeIssue='no_route'
+          else if(process.platform==='win32'&&(!pipes||!socket.startsWith(prefix))) routeIssue='unverified'
+          else if(pipes&&!pipes.has(socket.slice(prefix.length).toLowerCase())) routeIssue='pipe_missing'
+          else if(bridge===null) routeIssue='ambiguous'
+          else if(!bridge) routeIssue='no_session'
+          else {chat=bridge.chat;file=bridge.file}
         }
       }
       const inboxScan = key==='codex_seats'||key==='claude_code_seats'
         ? await inspectInbox(file,dest.team,dest.name) : undefined
+      if(inboxScan===null&&!routeIssue) routeIssue=file?'read_failed':seat.state==='addressable'?'no_transcript':'no_route'
       const guard=seat.inboxGuard
       const inboxGuard=Number.isSafeInteger(guard?.count)
         ? {count:guard.count, last:guard.last, holding:guard.holding===true} : undefined
-      seats.push({ ...dest, label, state: seat.state, reason: seat.reason, chat, inboxScan, inboxGuard })
+      seats.push({ ...dest, label, state: seat.state, reason: seat.reason, chat, routeIssue, inboxScan, inboxGuard })
     }
   }
+  for(const seat of seats){
+    const decisions=seat.inboxScan?.decisions
+    if(!decisions) continue
+    decisions.blocks=await Promise.all(decisions.blocks.map(async b=>({...b,
+      integrated:b.reason==='マージ保留'?await integration(b.refs,b.at,settings.projects):undefined})))
+  }
+  const unseen=unseenThreads(seats.map(s=>s.chat))
+  if(!latestSeats||latestSeats.checkedAt<checkedAt) latestSeats={checkedAt,seats}
   if (data.install_verify_warning) warnings.push('インストール状態に警告があります')
   if (data.poll_timeout) warnings.push('状態取得のタイムアウトを検出')
   return {
-    checkedAt, text: data.text, seats, warnings,
+    checkedAt, unseen, text: data.text, seats, warnings,
     expired: data.codex_expired?.map((item: {seat: string, created_at: string}) =>
       ({ ...destination(item.seat), at: item.created_at })) ?? null,
     pending: data.codex_pending?.map((item: {seat: string, created_at: string}) =>
@@ -147,7 +176,7 @@ async function readBatches(team:string,names:string[]){
 }
 async function readBatch(team:string,names:string[]){
   const result = await run(`set -eo pipefail
-source ~/.agents/skills/agmsg195/scripts/lib/storage.sh
+source ${scripts}lib/storage.sh
 agmsg_storage_load
 team="$1"
 shift
@@ -282,11 +311,50 @@ function markCall(key: string, done: boolean) {
   else answered.delete(key)
   return true
 }
+async function refreshTeams(lastVisit:number){
+  if(lastVisit<nextList) return
+  teams=(await rows('')).map(row=>row.name).filter(name=>/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(name))
+  nextList=lastVisit+60000
+}
+function teamFlow(lastVisit:number){
+  const key=JSON.stringify(teams)
+  if(!overview||overview.key!==key||lastVisit-overview.at>=30000){
+    const result=allTeams(teams)
+    overview={key,at:Infinity,result}
+    result.then(()=>{if(overview?.result===result) overview.at=Date.now()},
+      ()=>{if(overview?.result===result) overview=undefined})
+  }
+  return overview.result
+}
+function calls(){
+  return scanning ??= scanCalls().finally(() => { scanning = undefined })
+}
+const decisionTag=/^\s*(?:【(判断|承認|質問|相談|依頼|確認)】|(?!【(?:完了|報告|異常)】)[\s\S]*[？?]\s*$)/
+const serveBridge=bridge()
+async function progressFor(items:Call[]){
+  const requests=items.filter(item=>decisionTag.test(item.body))
+  const conversation=uniqueEvidence(requests,evidenceFor)
+  const git=await mergeProgress(requests,(repo,id)=>confirmedMerge(repo,id,settings.projects))
+  return {has:(key:string)=>conversation.has(key)||git.has(key),conversation,git}
+}
+async function summary(){
+  const now=Date.now()
+  await refreshTeams(now)
+  const [flow,records]=await Promise.all([teamFlow(now),calls()])
+  const progress=await progressFor(records.items)
+  return {at:flow.at,groups:flow.groups.map(g=>({
+    team:g.team,members:g.members?.length??null,messages:g.messages?.length??null,
+    unread:g.unread, flags:g.unread===null||g.messages===null?null:g.flags.length,
+    requests:records.failed.includes(g.team)?'failed':records.missing.includes(g.team)?'missing':
+      records.items.filter(c=>c.team===g.team&&!answered.has(c.key)&&!progress.has(c.key)&&decisionTag.test(c.body)).length
+  }))}
+}
 const handle: RequestListener = async (req, res) => {
   res.setHeader('Cache-Control', 'no-store')
   res.setHeader('Referrer-Policy', 'no-referrer')
   res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'")
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
+  if(req.url?.startsWith('/bridge/')) return serveBridge(req,res,summary)
   const local = req.socket.localAddress
   const remote = req.socket.remoteAddress
   const allowed = (local === host && remote === host) ||
@@ -315,26 +383,20 @@ const handle: RequestListener = async (req, res) => {
       res.writeHead(404).end()
       return
     }
-    if (lastVisit >= nextList) {
-      teams = (await rows('')).map(row => row.name).filter(name => /^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(name))
-      nextList = lastVisit + 60000
-    }
+    await refreshTeams(lastVisit)
     if (req.url === '/flow') {
-      const key=JSON.stringify(teams)
-      if(!overview||overview.key!==key||lastVisit-overview.at>=30000){
-        const result=allTeams(teams)
-        overview={key,at:Infinity,result}
-        result.then(()=>{if(overview?.result===result) overview.at=Date.now()},
-          ()=>{if(overview?.result===result) overview=undefined})
-      }
-      const result=await overview.result
+      const result=await teamFlow(lastVisit)
       res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(result))
       return
     }
     if (req.url === '/calls') {
-      scanning ??= scanCalls().finally(() => { scanning = undefined })
-      const result = await scanning
-      const items = result.items.map(item => ({...item, done: answered.has(item.key)}))
+      const result = await calls()
+      const progress=await progressFor(result.items)
+      const items = await Promise.all(result.items.map(async item=>{
+        const evidence=progress.conversation.get(item.key)
+        const integrated=evidence?await integration(evidence.refs,Date.parse(item.at),settings.projects):undefined
+        return {...item,done:answered.has(item.key),evidence:evidence?{...evidence,integrated}:progress.git.get(item.key)}
+      }))
       res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({...result,items}))
       return
     }
@@ -354,7 +416,7 @@ const handle: RequestListener = async (req, res) => {
       current = {team, time: lastVisit, result: collect(team)}
     }
     const snapshot = await current.result
-    res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({...snapshot, teams, serverAt:Date.now()}))
+    res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({...snapshot, teams, teamLabels:settings.teamLabels, serverAt:Date.now()}))
   } catch {
     res.writeHead(503).end()
   }

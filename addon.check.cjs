@@ -1,0 +1,108 @@
+// Run with node --test addon.check.cjs (Playwright and Chrome).
+const {chromium}=require('playwright'),assert=require('node:assert/strict'),test=require('node:test')
+const fs=require('node:fs'),path=require('node:path')
+test('official kit in a sandboxed pane: messages, status, locale, routing, older host',async suite=>{
+ const browser=await chromium.launch({channel:'chrome'})
+ try{
+  const p=await browser.newPage({viewport:{width:390,height:844}})
+  const errors=[]
+  p.on('pageerror',e=>errors.push(e.message))
+  p.setDefaultTimeout(4500)
+  await p.route('**/*',route=>{
+    const u=new URL(route.request().url())
+    if(u.host==='host.invalid') return route.fulfill({contentType:'text/html',body:'<style>body{margin:0}iframe{width:100%;height:100vh;border:0}</style><iframe sandbox="allow-scripts" src="https://pane.invalid/index.html"></iframe>'})
+    const f=path.basename(u.pathname)
+    if(u.host!=='pane.invalid'||!['index.html','style.css','main.js','shared.js','agmsg-addon.js'].includes(f)){errors.push('unexpected request '+u);return route.abort()}
+    return route.fulfill({path:path.join(__dirname,'app-panes/monitor/web',f),headers:{'Access-Control-Allow-Origin':'*','Content-Security-Policy':"default-src https://pane.invalid; style-src https://pane.invalid 'unsafe-inline'; frame-src 'none'; base-uri 'none'; form-action 'none'"}})
+  })
+  await p.goto('https://host.invalid/')
+  const pane=p.frameLocator('iframe'),q=id=>pane.locator('#'+id)
+  await q('team').waitFor()
+  await p.evaluate(()=>{
+    const {port1,port2}=new MessageChannel()
+    window.framePort=port1
+    window.ops=[]
+    port1.onmessage=({data})=>{
+      window.ops.push(data.op)
+      port1.postMessage({agmsg:1,type:'response',id:data.id,ok:true,result:{agents:[{name:'Kai',state:'blocked'}]}})
+    }
+    document.querySelector('iframe').contentWindow.postMessage({agmsg:1,type:'port'},'*',[port2])
+  })
+  const send=d=>p.evaluate(d=>window.framePort.postMessage({agmsg:1,...d}),d)
+  const msg=(id,from,to,body,age=0)=>({team:'Orchard',id,from,to,body,created_at:new Date(Date.now()-60000*age).toISOString()})
+  const init={type:'init',team:'Orchard',members:[{name:'Kai',type:'codex'},{name:'Aya',type:'claude-code'},{name:'Ren',type:'agmsg-app'}],
+    messages:[msg('1','Kai','Aya','Ready?',21),msg('2','Aya','Ren','【承認】<img src=x>')],status:true}
+  await send({type:'locale',locale:'ja'})
+  await send(init)
+  await q('flags').getByText('停止要因あり').waitFor()
+  assert.equal(await q('flags').locator('.row').count(),3)
+  assert.equal(await q('map').locator('g[role=button]').count(),3)
+  assert.equal(await q('map').locator('title').count(),2)
+  await q('feed').locator('summary').first().click()
+  await q('feed').locator('details[open]').waitFor()
+  assert.equal(await q('feed').locator('img').count(),0)
+  await send({type:'status',name:'Kai',state:'working',at:Date.now()})
+  await send({type:'message',message:msg('3','Aya','Kai','Yes')})
+  await send({type:'message',message:msg('3','Aya','Kai','Yes')})
+  await q('people').getByText('作業中').waitFor()
+  await q('flags').getByText('返信待ち候補').waitFor({state:'detached'})
+  assert.equal(await q('feed').locator('details').count(),3)
+  assert.equal(await q('feed').locator('details[open]').count(),1)
+  await q('map').getByRole('button',{name:'Kai'}).click()
+  assert.equal(await q('feed').locator('details').count(),2)
+  await q('clear').click()
+  const receive=async m=>{
+    await send({type:'message',message:m})
+    await q('feed').locator('details[data-id="'+m.id+'"]').waitFor()
+  }
+  await suite.test('unrelated reply keeps the request visible',async()=>{
+    await receive(msg('4','Ren','Aya','Other project update'))
+    assert.match(await q('flags').innerText(),/返信あり・要確認/)
+    assert.match(await q('flags').innerText(),/Aya → Ren/)
+  })
+  await suite.test('live sender and recipient appear without status',async()=>{
+    await receive(msg('5','NewAgent','Ren','【判断】Proceed?'))
+    await receive(msg('6','NewAgent','NewPeer','Hello'))
+    for(const name of ['NewAgent','NewPeer']) assert.equal(await q('map').getByRole('button',{name}).count(),1)
+    assert.match(await q('flags').innerText(),/NewAgent → Ren/)
+  })
+  await suite.test('late delivery respects creation time and exact quoted requests',async()=>{
+    await receive(msg('7','Ren','Kai','> 【判断】Ship?\nYes',3))
+    await receive(msg('8','Kai','Ren','【判断】Ship?',30))
+    assert.doesNotMatch(await q('flags').innerText(),/Kai → Ren/)
+    assert.equal(await q('feed').locator('details').last().getAttribute('data-id'),'8')
+    await receive(msg('9','Kai','Ren','【判断】Start?',10))
+    assert.match(await q('flags').innerText(),/Kai → Ren/)
+    await receive(msg('10','Ren','Kai','> 【判断】Start?\nNo'))
+    assert.doesNotMatch(await q('flags').innerText(),/Kai → Ren/)
+  })
+  await suite.test('keyboard focus survives selection and status changes',async()=>{
+    const button=q('people').getByRole('button',{name:/Kai/})
+    await button.press('Enter')
+    const focused=locator=>locator.evaluate(e=>e===e.ownerDocument.activeElement)
+    assert(await focused(button))
+    const node=q('map').getByRole('button',{name:'Kai'})
+    await node.focus()
+    await send({type:'status',name:'Kai',state:'idle',at:Date.now()})
+    await q('people').getByText('待機').waitFor()
+    assert(await focused(node))
+    await receive(msg('11','Kai','Aya','long message\n'.repeat(50)))
+    const detail=q('feed').locator('details[data-id="11"]')
+    const summary=detail.locator('summary')
+    await summary.click()
+    await detail.locator('p').evaluate(e=>{e.scrollTop=60})
+    await send({type:'status',name:'Kai',state:'working',at:Date.now()})
+    await q('people').getByText('作業中').waitFor()
+    assert(await focused(summary))
+    assert.equal(await detail.locator('p').evaluate(e=>e.scrollTop),60)
+  })
+  await send({type:'locale',locale:'en'})
+  await q('recent').getByText('Latest messages').waitFor()
+  await send({...init,status:false,members:Array.from({length:15},(_,i)=>({name:'Member-'+i,type:'codex'})),messages:[]})
+  await q('info').getByText(/Status unavailable/).waitFor()
+  assert.equal(await q('map').locator('g[role=button]').count(),15)
+  assert.deepEqual(await p.evaluate(()=>window.ops),['agents.status'])
+  assert(await q('team').evaluate(e=>e.ownerDocument.documentElement.scrollWidth<=390))
+  assert.deepEqual(errors,[])
+ }finally{await browser.close()}
+})

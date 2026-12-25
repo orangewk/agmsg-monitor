@@ -1,0 +1,163 @@
+from std.Path use refl, ◌≡◌
+
+-- Focus on one explicit request. A report matches its reference.
+-- All timestamps in this slice are inside their respective windows.
+data Topic : Type 0 where
+  target : Topic
+  unrelated : Topic
+
+data Flag : Type 0 where
+  yes : Flag
+  no : Flag
+
+-- In this slice the question and report share a term, so the original
+-- implementation permits a report even with conflicting PR references.
+data View : Type 0 where
+  waiting : View
+  progress : View
+  handled : View
+
+legacy : Topic → Topic → Topic → Flag → Flag → View
+legacy q a r auto yes = handled
+legacy q a r yes no = waiting
+legacy q a unrelated no no = waiting
+legacy q a target no no = progress
+
+expected : Topic → Topic → View
+expected unrelated a = waiting
+expected target unrelated = waiting
+expected target target = progress
+
+-- A counterexample retained as a positive equality, not an admitted failure.
+counterexample : legacy target unrelated target no no ≡ progress
+unfolding legacy
+counterexample = refl
+
+-- The final guard requires a single unambiguous matching candidate.
+decide : Topic → Topic → Topic → Flag → Flag → Flag → View
+decide q a r auto unique yes = handled
+decide q a r yes unique no = waiting
+decide q a r no no no = waiting
+decide q a unrelated no yes no = waiting
+decide unrelated a target no yes no = waiting
+decide target unrelated target no yes no = waiting
+decide target target target no yes no = progress
+
+independence : (q a : Topic) → decide q a target no yes no ≡ expected q a
+unfolding decide expected
+independence unrelated a = refl
+independence target unrelated = refl
+independence target target = refl
+
+wrong-answer : (q : Topic) → decide q unrelated target no yes no ≡ waiting
+unfolding decide expected
+wrong-answer target = refl
+wrong-answer unrelated = refl
+
+wrong-question : (a : Topic) → decide unrelated a target no yes no ≡ waiting
+unfolding decide expected
+wrong-question a = refl
+
+no-auto : (q a r : Topic) (u : Flag) → decide q a r yes u no ≡ waiting
+unfolding decide
+no-auto q a r u = refl
+
+ambiguous : (q a r : Topic) → decide q a r no no no ≡ waiting
+unfolding decide
+ambiguous q a r = refl
+
+manual : (q a r : Topic) (u v : Flag) → decide q a r u v yes ≡ handled
+unfolding decide
+manual q a r u v = refl
+
+data Count : Type 0 where
+  unknown : Count
+  empty : Count
+  positive : Count
+
+count : Flag → Flag → Count
+count complete yes = positive
+count no no = unknown
+count yes no = empty
+
+incomplete : count no no ≡ unknown
+unfolding count
+incomplete = refl
+
+preserve : (complete : Flag) → count complete yes ≡ positive
+unfolding count
+preserve complete = refl
+
+-- Single latest conversation inference. Explicit requests have their own keys.
+data Stage : Type 0 where
+  question : Stage
+  replied : Stage
+  worked : Stage
+  interrupted : Stage
+
+data Event : Type 0 where
+  human : Topic → Event
+  tool : Event
+  notification : Event
+  followup : Event
+
+step : Stage → Event → Stage
+step s notification = interrupted
+step s (human target) = replied
+step s (human unrelated) = interrupted
+step question tool = question
+step replied tool = worked
+step worked tool = worked
+step interrupted tool = interrupted
+step s followup = s
+
+review : Stage → Topic → Topic → Flag → Flag → View
+review worked q r u m = decide q target r no u m
+review question q r u m = decide q unrelated r no u m
+review interrupted q r u m = decide q unrelated r yes u m
+review replied q r u m = decide q unrelated r no u m
+
+notice-breaks-chain : (s : Stage) (q r : Topic) (u : Flag) →
+  review (step (step (step s notification) tool) followup) q r u no ≡ waiting
+unfolding review step decide
+notice-breaks-chain s q r u = refl
+
+unrelated-breaks-chain : (s : Stage) (q r : Topic) (u : Flag) →
+  review (step (step s (human unrelated)) tool) q r u no ≡ waiting
+unfolding review step decide
+unrelated-breaks-chain s q r u = refl
+
+needs-tool : (s : Stage) →
+  review (step s (human target)) target target yes no ≡ waiting
+unfolding review step decide expected
+needs-tool s = refl
+
+progress-trace : (s : Stage) →
+  review (step (step s (human target)) tool) target target yes no ≡ progress
+unfolding review step decide expected
+progress-trace s = refl
+
+-- Fallback for an explicit request with no matching conversation report.
+-- Eligible means a unique PR and an actionable Ready/merge request.
+-- Merge evidence requires the same repository, number and a later merge.
+prView : Flag → Flag → Flag → View
+prView eligible merged yes = handled
+prView no merged no = waiting
+prView yes no no = waiting
+prView yes yes no = progress
+
+pr-manual : (e m : Flag) → prView e m yes ≡ handled
+unfolding prView
+pr-manual e m = refl
+
+pr-ambiguous : (m : Flag) → prView no m no ≡ waiting
+unfolding prView
+pr-ambiguous m = refl
+
+pr-unconfirmed : prView yes no no ≡ waiting
+unfolding prView
+pr-unconfirmed = refl
+
+pr-progress : prView yes yes no ≡ progress
+unfolding prView
+pr-progress = refl

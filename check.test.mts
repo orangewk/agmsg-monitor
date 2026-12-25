@@ -90,3 +90,10 @@ test('a cloned bus resolves an ask only by an explicit reply', t => {
   assert.match(out.calls[0].key, /^[a-f0-9]{64}$/)
   assert.throws(() => busCalls(dir, '../x'))
 })
+
+test('outbound activity is retained without message content',()=>{
+ const active={...flag,kind:'unread',active:true,body:'private'}
+ const result=summary({at:0,groups:[{...data.groups[0],flags:[active]}]})
+ assert.equal(result.candidates[0].active,true)
+ assert.ok(!JSON.stringify(result).includes('private'))
+})
