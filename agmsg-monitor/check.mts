@@ -68,10 +68,12 @@ export function busData(dir: string, now = Date.now()) {
   return {at: now, groups}
 }
 
-// The commit checked out in the clone. committed_at is when that commit was made,
-// not when the clone was last synced. Unknown stays null, including a plain directory
+// The clone's HEAD. The summary reads the files on disk, which may hold uncommitted changes.
+// committed_at is when that commit was made, not when the clone was last synced. Unknown stays null, including a plain directory
 // inside some other repository, whose HEAD says nothing about the bus.
 export function busHead(dir: string): {head: string | null, committed_at: string | null} {
+  // Keep Windows from running a git.exe that sits in the current directory, such as the bus itself.
+  process.env.NoDefaultCurrentDirectoryInExePath = '1'
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name)))
   const git = (...args: string[]) => execFileSync('git', ['-C', dir, ...args],
     {encoding: 'utf8', env, timeout: 5000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore']}).trim()
@@ -84,7 +86,7 @@ export function busHead(dir: string): {head: string | null, committed_at: string
   }
 }
 
-// The --bus output: the usual summary plus what was and was not computed, and which commit was read.
+// The --bus output: the usual summary plus what was and was not computed, and the clone's HEAD.
 export function busSummary(dir: string, team?: string, now = Date.now()) {
   const bus = busHead(dir)
   return {...summary(busData(dir, now), team),

@@ -1,9 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtempSync, mkdirSync, rmSync, writeFileSync} from 'node:fs'
+import {copyFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync} from 'node:fs'
 import {execFileSync} from 'node:child_process'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {fileURLToPath} from 'node:url'
 import {summary, busData, busSummary, busCalls, pcCalls} from './agmsg-monitor/check.mts'
 
 const flag = {kind:'reply', from:'a', to:'b', at:'2026-01-01T00:00:00Z', count:1}
@@ -47,12 +48,15 @@ test('a cloned bus gives reply candidates and marks unread as unknown', t => {
     candidates:[{team:'home', kind:'reply', from:'a', to:'b', at:'2026-01-01T00:00:00Z', count:1}]})
 })
 
-test('bus output separates no candidates from unknown and dates the commit it read', t => {
+// Under a git hook GIT_DIR points at the real repository. Never let a test commit there.
+const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name)))
+
+test('bus output separates no candidates from unknown and dates the clone HEAD', t => {
   const root = mkdtempSync(join(tmpdir(), 'bus-'))
   t.after(() => rmSync(root, {recursive: true, force: true}))
   const git = (dir: string, ...args: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com',
     '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], {encoding: 'utf8',
-    env: {...process.env, GIT_AUTHOR_DATE: '2025-12-01T09:00:00+09:00', GIT_COMMITTER_DATE: '2025-12-01T09:00:00+09:00'}}).trim()
+    env: {...cleanEnv(), GIT_AUTHOR_DATE: '2025-12-01T09:00:00+09:00', GIT_COMMITTER_DATE: '2025-12-01T09:00:00+09:00'}}).trim()
   const make = (dir: string) => {
     mkdirSync(join(dir, 'events', 'home'), {recursive: true})
     writeFileSync(join(dir, 'events', 'home', 'x.202512.jsonl'), JSON.stringify({type: 'message_sent', id: '1',
@@ -73,6 +77,22 @@ test('bus output separates no candidates from unknown and dates the commit it re
   assert.deepEqual(out, {at: '2026-01-01T00:00:00.000Z', checked: 1,
     incomplete: [{team: 'home', missing: ['members', 'unread']}], candidates: [], scope,
     bus: {head: git(clone, 'rev-parse', 'HEAD'), committed_at: '2025-12-01T00:00:00.000Z'}})
+
+  // The files on disk are read, so an uncommitted ask shows up under the same HEAD.
+  writeFileSync(join(clone, 'events', 'home', 'y.202512.jsonl'), JSON.stringify({type: 'message_sent', id: '2',
+    from: 'a', to: 'b', body: '【依頼】private', created_at: '2025-12-01T00:01:00Z'}) + '\n')
+  const dirty = busSummary(clone, 'home', now)
+  assert.equal(dirty.candidates.length, 1)
+  assert.deepEqual(dirty.bus, out.bus)
+
+  // The command line ignores GIT_DIR and a git.exe planted in the bus.
+  if (process.platform === 'win32') copyFileSync(join(process.env.SystemRoot!, 'System32', 'hostname.exe'), join(clone, 'git.exe'))
+  const env = Object.fromEntries(Object.entries(cleanEnv()).filter(([name]) => !/^NoDefaultCurrentDirectoryInExePath$/i.test(name)))
+  const cli = (extra = {}) => JSON.parse(execFileSync(process.execPath,
+    [fileURLToPath(new URL('./agmsg-monitor/check.mts', import.meta.url)), '--bus', '.', 'home'],
+    {cwd: clone, encoding: 'utf8', env: {...env, ...extra}}))
+  assert.deepEqual(cli({GIT_DIR: join(root, 'missing')}).bus, out.bus)
+  assert.deepEqual(cli({PATH: root, Path: root}).bus, unknown) // git not installed
 
   // Plain directories work, and never borrow the HEAD of a repository around them.
   const plain = join(root, 'plain'), nested = join(clone, 'copy')
