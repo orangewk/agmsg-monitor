@@ -93,40 +93,50 @@ export function busSummary(dir: string, team?: string, now = Date.now()) {
 
 // Asks addressed to a person (the monitor's recipient, e.g. orange), without bodies.
 // Only the leading tag and explicit pull-request references leave the client.
-type Call = {team: string, from: string, at: string, tag: string, refs: string[], key: string}
+type Call = {team: string, from: string, at: string, tag: string, refs: string[], key: string, maybe_answered: boolean}
 const callWindow = 7 * 86400000
 const tags = /^【(判断|承認|質問|相談|依頼|確認)】/
 
-export function callOf(team: string, from: string, at: string, body: unknown, key: string): Call | null {
+export function callOf(team: string, from: string, at: string, body: unknown, key: string, maybe_answered = false): Call | null {
+  const time = Date.parse(at)
+  if (!Number.isFinite(time)) return null
   const text = typeof body === 'string' ? body.trim() : ''
   const tag = text.match(tags)?.[1] ?? (/^【(?:完了|報告|異常)】/.test(text) ? null : /[?？]$/.test(text) ? '?' : null)
   if (!tag) return null
   const refs = [...new Set(text.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*\b|\bPR\s*#\d+/gi) ?? [])]
-  return {team, from, at, tag, refs: refs.slice(0, 3), key}
+  // Rewrite the time so that no free text in the field can leave.
+  return {team, from, at: new Date(time).toISOString(), tag, refs: refs.slice(0, 3), key, maybe_answered}
 }
 
-function callList<T extends Call>(calls: T[], now: number) {
-  return calls.filter(call => now - Date.parse(call.at) <= callWindow && Date.parse(call.at) <= now)
+// Times slightly ahead of now stay listed: senders on other machines have their own clocks.
+function callList(calls: Call[], now: number) {
+  return calls.filter(call => now - Date.parse(call.at) <= callWindow)
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
 }
 
 // Shapes the PC monitor's /calls response. Items marked done on the dashboard are left out.
-export function pcCalls(data: {items: {key: string, team: string, from: string, at: string, body?: string, done?: boolean}[],
+// Items the dashboard moved to its progress list on indirect evidence stay, with maybe_answered.
+export function pcCalls(data: {items: {key: string, team: string, from: string, at: string, body?: string, done?: boolean, evidence?: unknown}[],
   missing?: string[], failed?: string[]}, now = Date.now()) {
   const calls = data.items.filter(item => !item.done)
-    .map(item => callOf(item.team, item.from, item.at, item.body, item.key)).filter((c): c is Call => c !== null)
+    .map(item => callOf(item.team, item.from, item.at, item.body, item.key, Boolean(item.evidence))).filter((c): c is Call => c !== null)
   return {at: new Date(now).toISOString(), source: 'pc', missing: data.missing ?? [], failed: data.failed ?? [],
     calls: callList(calls, now)}
 }
 
-// Reads asks to recipient from a cloned git bus. An ask is resolved only by a later message
-// from the recipient that names its id in reply_to or ref. Any other later message to the
+// Reads asks to recipient from a cloned git bus. An ask is resolved only by a message
+// from the recipient that names its id in reply_to or ref (order is not checked, clocks differ).
+// Teams where the recipient never appears go to missing, so a misspelled name is not read as no asks. Any other later message to the
 // same sender (another topic, or one of two asks) only sets maybe_answered; the ask stays listed.
 export function busCalls(dir: string, recipient: string, now = Date.now()) {
   if (!teamName.test(recipient)) throw new Error('Invalid recipient')
-  const calls: (Call & {maybe_answered: boolean})[] = []
-  for (const team of busTeams(dir)) {
+  const calls: Call[] = []
+  const missing: string[] = []
+  const teams = busTeams(dir)
+  if (!teams.length) throw new Error('No teams')
+  for (const team of teams) {
     const sent = busMessages(dir, team)
+    if (![...sent.values()].some(m => m.from === recipient || m.to === recipient)) missing.push(team)
     const resolved = new Set<string>()
     const lastTo = new Map<string, number>()
     for (const m of sent.values()) if (m.from === recipient) {
@@ -136,11 +146,11 @@ export function busCalls(dir: string, recipient: string, now = Date.now()) {
     for (const [id, m] of sent) {
       if (m.to !== recipient || m.from === recipient || resolved.has(id)) continue
       const key = createHash('sha256').update(JSON.stringify([team, id, m.at, m.from])).digest('hex')
-      const call = callOf(team, m.from, m.at, m.body, key)
-      if (call) calls.push({...call, maybe_answered: (lastTo.get(m.from) ?? 0) > Date.parse(m.at)})
+      const call = callOf(team, m.from, m.at, m.body, key, (lastTo.get(m.from) ?? 0) > Date.parse(m.at))
+      if (call) calls.push(call)
     }
   }
-  return {at: new Date(now).toISOString(), source: 'bus', missing: [], failed: [], calls: callList(calls, now)}
+  return {at: new Date(now).toISOString(), source: 'bus', missing, failed: [], calls: callList(calls, now)}
 }
 
 if (pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url) {
@@ -155,7 +165,8 @@ if (pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url) {
     } else if (calls) {
       if (rest.length) throw new Error('Usage')
       const response = await fetch('http://127.0.0.1:19580/calls', {
-        headers: {'X-Monitor': '1'}, redirect: 'error', signal: AbortSignal.timeout(90000)
+        // Same wait as the dashboard: the first scan after a start reads the full history.
+        headers: {'X-Monitor': '1'}, redirect: 'error', signal: AbortSignal.timeout(150000)
       })
       if (!response.ok) throw new Error('Monitor unavailable')
       console.log(JSON.stringify(pcCalls(await response.json())))
