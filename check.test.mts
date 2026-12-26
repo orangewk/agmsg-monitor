@@ -1,7 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+<<<<<<< HEAD
 import {copyFileSync, mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync} from 'node:fs'
 import {execFileSync} from 'node:child_process'
+=======
+import fs, {mkdtempSync, mkdirSync, rmSync, writeFileSync} from 'node:fs'
+import {syncBuiltinESMExports} from 'node:module'
+>>>>>>> claude/calls-export
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath, pathToFileURL} from 'node:url'
@@ -214,6 +219,9 @@ test('a cloned bus reports teams it could not read in full', t => {
   write('noid', JSON.stringify({type:'message_sent', from:'a', to:'orange', body:'【判断】private', created_at:'2026-01-01T00:00:00Z'}))
   write('badname', ask('https://claude.ai/code/private'), sent('2', 'd', 'orange', '2026-01-01T00:00:00Z', '【質問】private'))
   write('quiet', sent('1', 'a', 'b', '2026-01-01T00:00:00Z', 'private'))
+  mkdirSync(join(dir, 'link', 'events', 'home'), {recursive: true})
+  writeFileSync(join(dir, 'link', 'events', 'home', 'x.202601.jsonl'),
+    [ask('https://claude.ai/code/private'), sent('2', 'a', 'orange', '2026-01-01 00:00:00 (private)', '【判断】')].join('\n') + '\n')
   write('same', ask('a'), sent('2', 'orange', 'a', '2026-01-01T00:00:00Z', 'A で')) // agmsg stores whole seconds
   write('nobody', JSON.stringify({type:'message_sent', id:'1', from:'a', to:'orange', body:1, created_at:'2026-01-01T00:00:00Z'}))
   write('duplicate', ask('a'), JSON.stringify({type:'message_sent', id:'1', from:'a', to:'orange', created_at:{toString:null}}))
@@ -226,6 +234,21 @@ test('a cloned bus reports teams it could not read in full', t => {
       ['same', 'a', true], ['torn', 'b', false], ['unreadable', 'e', false]])
   assert.deepEqual(out.failed, ['badname', 'nobody', 'noid', 'torn', 'unreadable'])
   assert.deepEqual(out.missing, ['quiet'])
+  // The same when a whole team directory cannot be listed, for example removed during the run.
+  const real = fs.readdirSync
+  const restore = () => { fs.readdirSync = real; syncBuiltinESMExports() }
+  t.after(restore)
+  fs.readdirSync = ((path: string, ...rest: []) => {
+    if (path === join(dir, 'events', 'japanese')) throw new Error('ENOENT')
+    return real(path, ...rest)
+  }) as typeof real
+  syncBuiltinESMExports()
+  const gone = busCalls(dir, 'orange', Date.parse('2026-01-01T01:00:00Z'))
+  restore()
+  assert.deepEqual(gone.failed, ['badname', 'japanese', 'nobody', 'noid', 'torn', 'unreadable'])
+  assert.deepEqual(gone.calls.length, out.calls.length - 1)
+  // A link in a sender field or text after a time does not leave through the candidates either.
+  assert.deepEqual(busData(join(dir, 'link'), Date.parse('2026-01-01T01:00:00Z')).groups[0].flags, [])
   // Counting candidates still stops on an unreadable file, and ignores a broken repeat of a known id.
   assert.throws(() => busData(dir))
   rmSync(join(dir, 'events', 'unreadable'), {recursive: true})
