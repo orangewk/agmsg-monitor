@@ -147,6 +147,17 @@ node agmsg-monitor/check.mts --bus <path-to-bus> [team]
 
 This reads the bus once without writing to it. The JSON uses the same format and omits message bodies. It checks the last 100 messages per team for possible delays (`reply`) and repeated text (`repeat`). Some participants omit read receipts, so the command skips unread detection and lists `unread` and `members` under `incomplete`.
 
+## List open asks to a person without bodies
+
+```sh
+node agmsg-monitor/check.mts --calls                              # read the PC monitor's /calls once
+node agmsg-monitor/check.mts --calls --bus <path-to-bus> <recipient>  # read a cloned Git bus
+```
+
+Returns asks to the recipient from the last 7 days as JSON with the team, sender, time, tag, up to three pull-request references and an identifying `key`. Bodies are omitted. Asks start with 【判断】【承認】【質問】【相談】【依頼】【確認】 or end with a question mark (`tag: "?"`). The PC mode skips items marked done on the dashboard; the bus mode drops an ask only when a message from the recipient names its id in `reply_to` or `ref`. Any other later message to the same sender keeps the ask listed with `maybe_answered: true`, so answering one of two asks never hides the other. The bus that agmsg itself exports carries neither field, so there an answered ask stays listed for the 7 days. It gets `maybe_answered: true` when the answer has the same or a later time; if clocks differ and the answer looks earlier, the flag stays `false` until something timed at or after the ask is sent to the same person. In PC mode the same flag marks items the dashboard moved to its progress list. Nothing is written.
+
+Check `missing` and `failed` even when `calls` is empty. `missing` lists teams with no registration or record of the recipient, and `failed` lists teams that could not be read. In bus mode it also lists teams with broken lines, unreadable files, or messages with an invalid sender or recipient name; the asks that could be read stay in `calls`. In bus mode, if every team is in `missing`, check the spelling of the recipient.
+
 ## Tests and upstream code
 
 Run `node --test decisions.test.mts check.test.mts flow.test.mts empty-inbox.test.mts` with synthetic data.

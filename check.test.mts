@@ -1,9 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtempSync, mkdirSync, rmSync, writeFileSync} from 'node:fs'
+import fs, {mkdtempSync, mkdirSync, rmSync, writeFileSync} from 'node:fs'
+import {syncBuiltinESMExports} from 'node:module'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {summary, busData} from './agmsg-monitor/check.mts'
+import {summary, busData, busCalls, pcCalls} from './agmsg-monitor/check.mts'
 
 const flag = {kind:'reply', from:'a', to:'b', at:'2026-01-01T00:00:00Z', count:1}
 const data = {at:0, groups:[
@@ -44,6 +45,123 @@ test('a cloned bus gives reply candidates and marks unread as unknown', t => {
   assert.deepEqual(summary(data), {at:'2026-01-01T01:00:00.000Z', checked:1,
     incomplete:[{team:'home', missing:['members', 'unread']}],
     candidates:[{team:'home', kind:'reply', from:'a', to:'b', at:'2026-01-01T00:00:00Z', count:1}]})
+})
+
+test('asks to a person keep only tag, refs and timing', () => {
+  const now = Date.parse('2026-01-08T00:00:00Z')
+  const data = {missing:['quiet'], failed:[], items:[
+    {key:'k1', team:'one', from:'a', at:'2026-01-07T00:00:00Z', body:'【承認】private PR #42 をマージしてよいですか？', done:false},
+    {key:'k2', team:'one', from:'b', at:'2026-01-07T01:00:00Z', body:'【判断】private', done:true},
+    {key:'k3', team:'two', from:'c', at:'2026-01-07T02:00:00Z', body:'【完了】private?', done:false},
+    {key:'k4', team:'two', from:'d', at:'2025-12-01T00:00:00Z', body:'【質問】private', done:false},
+    {key:'k5', team:'two', from:'e', at:'2026-01-07T03:00:00Z', body:'private でよいですか？', done:false, evidence:{at:1, report:'private'}},
+    {key:'k6', team:'two', from:'f', at:'2026-01-07T04:00:00Z', body:'private', done:false},
+    {key:'k7', team:'two', from:'g', at:'2026-01-01T00:00:00Z', body:'【相談】private', done:false},
+    {key:'k8', team:'two', from:'h', at:'2025-12-31T23:59:59Z', body:'【相談】private', done:false},
+    {key:'k9', team:'two', from:'i', at:'2026-01-08T00:00:05Z (private)', body:'【確認】private', done:false},
+    {key:'k10', team:'two', from:'j', at:'2026-01-08 00:00:05 (private)', body:'【確認】private ' +
+      [1, 2, 3, 4].map(n => `https://github.com/o/r/pull/${n}`).join(' '), done:false}
+  ]}
+  const out = pcCalls(data, now)
+  assert.ok(!JSON.stringify(out).includes('private'))
+  assert.deepEqual(out.calls, [
+    {team:'two', from:'g', at:'2026-01-01T00:00:00.000Z', tag:'相談', refs:[], key:'k7', maybe_answered:false},
+    {team:'one', from:'a', at:'2026-01-07T00:00:00.000Z', tag:'承認', refs:['PR #42'], key:'k1', maybe_answered:false},
+    {team:'two', from:'e', at:'2026-01-07T03:00:00.000Z', tag:'?', refs:[], key:'k5', maybe_answered:true},
+    // Slightly ahead of now, with text after the time: listed, and only the time is kept.
+    {team:'two', from:'j', at:new Date('2026-01-08 00:00:05').toISOString(), tag:'確認',
+      refs:[1, 2, 3].map(n => `https://github.com/o/r/pull/${n}`), key:'k10', maybe_answered:false}
+  ])
+  assert.deepEqual(out.missing, ['quiet'])
+})
+
+test('a cloned bus resolves an ask only by an explicit reply', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'bus-'))
+  t.after(() => rmSync(dir, {recursive: true, force: true}))
+  mkdirSync(join(dir, 'events', 'home'), {recursive: true})
+  const sent = (id: string, from: string, to: string, at: string, body: string, extra = {}) =>
+    JSON.stringify({type:'message_sent', id, env:from+'-env', team:'home', from, to, body, at, created_at:at, ...extra})
+  writeFileSync(join(dir, 'events', 'home', 'x.202601.jsonl'), [
+    sent('1', 'a', 'orange', '2026-01-01T00:00:00Z', '【判断】private A か B か'),
+    sent('2', 'a', 'orange', '2026-01-01T00:01:00Z', '【承認】private PR #7'),
+    sent('3', 'orange', 'a', '2026-01-01T00:10:00Z', 'A で', {reply_to:'1'}),
+    sent('4', 'b', 'orange', '2026-01-01T00:02:00Z', '【質問】private'),
+    sent('5', 'orange', 'b', '2026-01-01T00:12:00Z', '別件の連絡'),
+    sent('6', 'c', 'orange', '2026-01-01T00:20:00Z', '【報告】private'),
+    sent('7', 'c', 'omi', '2026-01-01T00:20:00Z', '【判断】private'),
+    sent('8', 'd', 'orange', '2026-01-01T00:30:00Z', '【質問】private'),
+    sent('9', 'orange', 'd', '2026-01-01T00:31:00Z', '回答', {ref:'8'})
+  ].join('\n') + '\n')
+  const out = busCalls(dir, 'orange', Date.parse('2026-01-01T01:00:00Z'))
+  assert.ok(!JSON.stringify(out).includes('private'))
+  // One of two asks answered: only that one goes. An unrelated message keeps the ask, flagged.
+  assert.deepEqual(out.calls.map(({from, tag, refs, maybe_answered}) => ({from, tag, refs, maybe_answered})), [
+    {from:'a', tag:'承認', refs:['PR #7'], maybe_answered:true},
+    {from:'b', tag:'質問', refs:[], maybe_answered:true}
+  ])
+  assert.match(out.calls[0].key, /^[a-f0-9]{64}$/)
+  assert.throws(() => busCalls(dir, '../x'))
+  assert.deepEqual(out.missing, [])
+  const typo = busCalls(dir, 'oragne', Date.parse('2026-01-01T01:00:00Z'))
+  assert.deepEqual([typo.calls, typo.missing], [[], ['home']])
+  rmSync(join(dir, 'events', 'home'), {recursive: true})
+  assert.throws(() => busCalls(dir, 'orange'))
+})
+
+test('a cloned bus reports teams it could not read in full', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'bus-'))
+  t.after(() => rmSync(dir, {recursive: true, force: true}))
+  // The fields agmsg itself exports: no reply_to and no ref on message_sent.
+  const sent = (id: string, from: string, to: string, at: string, body: string) =>
+    JSON.stringify({type:'message_sent', id, env:'x', team:'t', from, to, body, created_at:at})
+  const ask = (from: string) => sent('1', from, 'orange', '2026-01-01T00:00:00Z', '【判断】private')
+  const write = (team: string, ...lines: string[]) => {
+    mkdirSync(join(dir, 'events', team), {recursive: true})
+    writeFileSync(join(dir, 'events', team, 'x.202601.jsonl'), lines.join('\n') + '\n')
+  }
+  write('answered', ask('a'), sent('2', 'orange', 'a', '2026-01-01T00:05:00Z', 'A で'),
+    JSON.stringify({type:'message_read', ref:'1', at:'2026-01-01T00:01:00Z', env:'x'}))
+  write('japanese', ask('担当 一'))
+  write('lower', sent('1', 'a', 'orange', '2026-01-01t00:00:00z', '【判断】private'))
+  write('torn', ask('b'), ask('c').slice(0, 60))
+  write('noid', JSON.stringify({type:'message_sent', from:'a', to:'orange', body:'【判断】private', created_at:'2026-01-01T00:00:00Z'}))
+  write('badname', ask('https://claude.ai/code/private'), sent('2', 'd', 'orange', '2026-01-01T00:00:00Z', '【質問】private'))
+  write('quiet', sent('1', 'a', 'b', '2026-01-01T00:00:00Z', 'private'))
+  mkdirSync(join(dir, 'link', 'events', 'home'), {recursive: true})
+  writeFileSync(join(dir, 'link', 'events', 'home', 'x.202601.jsonl'),
+    [ask('https://claude.ai/code/private'), sent('2', 'a', 'orange', '2026-01-01 00:00:00 (private)', '【判断】')].join('\n') + '\n')
+  write('same', ask('a'), sent('2', 'orange', 'a', '2026-01-01T00:00:00Z', 'A で')) // agmsg stores whole seconds
+  write('nobody', JSON.stringify({type:'message_sent', id:'1', from:'a', to:'orange', body:1, created_at:'2026-01-01T00:00:00Z'}))
+  write('duplicate', ask('a'), JSON.stringify({type:'message_sent', id:'1', from:'a', to:'orange', created_at:{toString:null}}))
+  write('unreadable', ask('e'))
+  mkdirSync(join(dir, 'events', 'unreadable', 'y.202601.jsonl')) // a directory cannot be read as a file
+  const out = busCalls(dir, 'orange', Date.parse('2026-01-01T01:00:00Z'))
+  assert.ok(!JSON.stringify(out).includes('private'))
+  assert.deepEqual(out.calls.map(c => [c.team, c.from, c.maybe_answered]).sort(),
+    [['answered', 'a', true], ['badname', 'd', false], ['duplicate', 'a', false], ['japanese', '担当 一', false],
+      ['lower', 'a', false],
+      ['same', 'a', true], ['torn', 'b', false], ['unreadable', 'e', false]])
+  assert.deepEqual(out.failed, ['badname', 'nobody', 'noid', 'torn', 'unreadable'])
+  assert.deepEqual(out.missing, ['quiet'])
+  // The same when a whole team directory cannot be listed, for example removed during the run.
+  const real = fs.readdirSync
+  const restore = () => { fs.readdirSync = real; syncBuiltinESMExports() }
+  t.after(restore)
+  fs.readdirSync = ((path: string, ...rest: []) => {
+    if (path === join(dir, 'events', 'japanese')) throw new Error('ENOENT')
+    return real(path, ...rest)
+  }) as typeof real
+  syncBuiltinESMExports()
+  const gone = busCalls(dir, 'orange', Date.parse('2026-01-01T01:00:00Z'))
+  restore()
+  assert.deepEqual(gone.failed, ['badname', 'japanese', 'nobody', 'noid', 'torn', 'unreadable'])
+  assert.deepEqual(gone.calls.length, out.calls.length - 1)
+  // A link in a sender field or text after a time does not leave through the candidates either.
+  assert.deepEqual(busData(join(dir, 'link'), Date.parse('2026-01-01T01:00:00Z')).groups[0].flags, [])
+  // Counting candidates still stops on an unreadable file, and ignores a broken repeat of a known id.
+  assert.throws(() => busData(dir))
+  rmSync(join(dir, 'events', 'unreadable'), {recursive: true})
+  assert.equal(busData(dir).groups.find(g => g.team === 'duplicate')?.messages?.length, 1)
 })
 
 test('outbound activity is retained without message content',()=>{
