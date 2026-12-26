@@ -5,7 +5,8 @@ export type Decisions = {pending?:Request, last?:Step,blocks?:Request[]}
 
 function request(text:string,at:number):Request|undefined {
   const tail=text.replace(/```[\s\S]*?```/g,'').trim().slice(-600)
-  const special=/モデル指定(?:だけ|を)?待|予算の回答待ち|裁定待ち|合図待ち/.exec(tail)
+  const reported=/(?:判断|承認|許可|裁定|合図|指示)待ち[^。！？?\n]{0,20}(?:はず|らしい|ようです|とのこと|と聞|と思われ)/
+  const special=/モデル指定(?:だけ|を)?待|予算の回答待ち|裁定待ち|合図待ち/.exec(tail.split(/[。\n]/).filter(s=>!reported.test(s)).join('\n'))
   if(special&&!/待ち(?:では|は)ありません|待ちなし|解消済み/.test(tail))
     return {at,reason:special[0].startsWith('モデル')?'モデル指定':special[0].startsWith('予算')?'予算の確認':'方針の判断',refs:refsOf(tail)}
   const lines=tail.replaceAll('**','').split(/\n|。/).map(s=>s.trim()).filter(Boolean)
@@ -13,22 +14,28 @@ function request(text:string,at:number):Request|undefined {
     /[？?]|ください[！!]?$|待ち|待って|待つ|ですか|しますか|awaiting|shall I |should I |may I /i.test(s))
   if(i<0 || lines.slice(i+1).some(s=>/完了|済み|解消|不要|取り下げ/.test(s))) return
   const ask=lines[i].replace(/https?:\/\/\S+/g,'')
-  if (!/(?:マージ|merge).{0,45}(?:[？?]|待ってい?ます|待つ|待ちます|合図待ち|返事待ち)|(?:(?:して|めて|けて)(?:も)?(?:よい|いい)ですか|進めますか|しますか|しますかね|ください[！!]?$|(?:指示|判断|承認|許可)を待(?:ちます|っています)|(?:判断|承認|許可|指示)待ち|shall I |should I |may I |awaiting (?:your )?(?:approval|decision))/i.test(ask)) return
+  if(reported.test(ask)) return
+  const publishing=/(?:公開|配備|デプロイ|リリース|publish|deploy|push|出し直)/i.test(ask)
+  const casual=publishing&&/(?:して|めて|けて|出して)(?:も)?(?:よい|いい)[？?]$/.test(ask)
+  if (!casual&&!/(?:マージ|merge).{0,45}(?:[？?]|待ってい?ます|待つ|待ちます|合図待ち|返事待ち)|(?:(?:して|めて|けて)(?:も)?(?:よい|いい)ですか|進めますか|しますか|しますかね|ください[！!]?$|(?:指示|判断|承認|許可)を待(?:ちます|っています)|(?:判断|承認|許可|指示)待ち|shall I |should I |may I |awaiting (?:your )?(?:approval|decision))/i.test(ask)) return
   if (/他チームの|(?:CI|テスト|ビルド|レビュー)(?:の完了|の結果)?(?:を待|待ち)|結果を確認してください|不要|ありません|解消|済みです|承認されました|お待ちください|待機してください|ご覧ください|参照してください/.test(ask)) return
   const reason=/マージ|merge/i.test(ask)?'マージの判断':
-    /配備|デプロイ|リリース|deploy|publish/i.test(ask)?'配備・公開の判断':
+    publishing?'配備・公開の判断':
     /承認|許可|approval/i.test(ask)?'承認の確認':
     /進め|続け|着手|実行|実施|再開|proceed|continue/i.test(ask)?'進め方の確認':
     /選んで|選択|判断|指示|どちら|決めて|decision/i.test(ask)?'方針の判断':''
   if(!reason) return
-  const refs=[...new Set(lines.slice(i,i+2).filter((s,j)=>!j||/^https?:\/\/\S+$/.test(s)).join(" ").match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*\b|\bPR\s*#\d+/gi)??[])]
-  return {at,reason,refs:refs.slice(0,3)}
+  const refs=refsOf(lines.slice(i,i+2).filter((s,j)=>!j||/^https?:\/\/\S+$/.test(s)).join(" "))
+  return {at,reason,refs}
 }
 
 type Evidence={subjects:Subject[],at:number,reply:number,action:number,refs:string[],report:string,question:string,asked:number}
 // Text used for matching must never be serialized to a client.
 const evidence=new WeakMap<Decisions,Evidence[]>()
-const refsOf=(s:string)=>[...new Set(s.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*\b|\bPR\s*#\d+/gi)??[])].slice(0,3)
+function refsOf(text:string){
+  const refs=text.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*\b|\bPR(?:[ \t]*#|[ \t]+)[1-9]\d*\b/gi)??[]
+  return [...new Set(refs.map(ref=>ref.replace(/^PR[ \t]+(?=\d)/i,'PR #')))].slice(0,3)
+}
 function sameRef(a:string,b:string){
   if(a.startsWith('https')&&b.startsWith('https')) return a.toLowerCase()===b.toLowerCase()
   return a.match(/\d+$/)?.[0]===b.match(/\d+$/)?.[0]
@@ -47,7 +54,7 @@ function consistent(...subjects:Subject[]){
     refs.every((a,i)=>refs.slice(i+1).every(b=>sameRef(a,b)))
 }
 function overlap(a:string,b:string){
-  const terms=a.replace(/https?:\/\/\S+|【.*?】|PR\s*#\d+|お願い|確認|変更|判断|実装|推奨|承認|回答|マージ|対応|採用|反映|完了|進め/g,' ').match(/[一-龥ァ-ヶー]{2,}|[a-zA-Z]{4,}/g)??[]
+  const terms=a.replace(/https?:\/\/\S+|【.*?】|PR(?:[ \t]*#|[ \t]+)\d+\b|お願い|確認|変更|判断|実装|推奨|承認|回答|マージ|対応|採用|反映|完了|進め/g,' ').match(/[一-龥ァ-ヶー]{2,}|[a-zA-Z]{4,}/g)??[]
   return terms.some(t=>b.includes(t))
 }
 export function callEvidence(state:Decisions|undefined,at:number,body:string){
@@ -115,12 +122,12 @@ export function decisionTracker(){
   const reports:Evidence[]=[]
   evidence.set(state,reports)
   let topic=subject(''),instruction=subject('')
-  let latest=-Infinity,automatic=false,question='',asked=0,reply=0,action=0
-  function observe(kind:'assistant'|'input'|'tool'|'automatic',at:number,text=''){
+  let latest=-Infinity,automatic=false,task=false,question='',lastAsk='',asked=0,reply=0,action=0
+  function observe(kind:'assistant'|'input'|'tool'|'automatic'|'task',at:number,text=''){
     if(at<latest) return
     latest=at
     const pending=state.pending
-    if(kind==='automatic'){automatic=true;reply=action=0;return}
+    if(kind==='automatic'||kind==='task'){task=kind==='task';automatic=true;reply=action=0;return}
     if(kind==='input'){
       automatic=false
       const input=humanText(text)
@@ -157,13 +164,19 @@ export function decisionTracker(){
       }
     }
     if(hold&&!blocks.some(b=>b.reason===hold.reason&&b.refs.join()===hold.refs.join())) blocks.push(hold)
-    if(automatic&&(!next||pending)) return
+    // Only a distinct follow-up after a Claude task can replace an answered
+    // question during an automatic turn. Inbox checks never authorize this.
+    const ask=next?prose.trim().split(/[。\n]/).map(s=>s.trim()).filter(Boolean).at(-1)??'':''
+    const fresh=!!pending?.reply&&at>pending.reply&&ask!==lastAsk&&/[？?]$/.test(ask)
+    if(automatic&&(!next||(pending&&!(task&&fresh)))) return
     if(next){
       if(pending?.at===at) return
       topic=subject(prose,next.refs)
+      lastAsk=ask
       state.pending=next
       question=prose.slice(0,2000);asked=at
-      reply=action=0;automatic=false
+      // Keep task output automatic until the next human input, including replayed text.
+      reply=action=0;automatic=automatic&&task
     }else if(pending&&consistent(topic,reportTopic)&&
       (/取り下げ|判断不要|承認不要/.test(clean)||completed&&(pending.reply||overlap(question,clean)||pending.reason==='マージの判断'&&/マージ済み/.test(clean)))){
       state.pending=undefined

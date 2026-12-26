@@ -178,7 +178,7 @@ test('a single actionable PR can progress from local merge history alone',async(
  assert.deepEqual(result.get('a'),{source:'git',branch:'main',integrated:now-1000})
  for(const body of ['マージしてから配備しました。次の判断は？ '+url,'マージしていません。配備の可否は？ '+url,'配備してよいですか？ '+url,'マージ後、配備してよいですか？ '+url,
    'マージ済み。配備判断をお願いします '+url,'マージしてよいですか？ PR #42',
-   'マージしてよいですか？ '+url+' #43',request.body+' https://github.com/other/demo/pull/42',
+   'マージしてよいですか？ '+url+' #43',request.body+' https://github.com/other/demo/pull/42',request.body+' PR 43',
    'マージしてよいですか？ '+url+'/files/../43']){
    assert.equal((await mergeProgress([{...request,body}],lookup)).size,0,body)
  }
@@ -198,4 +198,40 @@ test('only an actual two-parent merge counts, not a later log entry', async()=>{
  for(const branch of ['main','dev']){
    assert.deepEqual([...mergeHistory(log,branch)],[['42',{branch,integrated:200000}]])
  }
+})
+
+// Anonymized replay of a status relay and a later release question.
+const say=(at:number,text:string)=>line(at,{type:'assistant',message:{content:[{type:'text',text}]}})
+const relay=say(-590000000,'担当からの報告です。PR 92 のマージが先。そこは担当の判断待ちになってるはず。')
+const merged=say(-589000000,'PR 92 も PR 93 もマージ済みです。')
+const release=say(-10000,'切り替えの直しを push して、公開版も出し直していい？')
+const finished=line(-12000,{type:'user',turnOrigin:'task_notification',message:{content:'<task-notification>done</task-notification>'}})
+test('reported speculation is not a request from the speaker',()=>{
+ assert.equal(read(relay).pending,undefined)
+ assert.equal(read(relay,merged).pending,undefined)
+ assert.ok(read(say(-50000,'あなたの判断待ちです。')).pending)
+ assert.equal(read(say(-50000,'統括の裁定待ちらしい。')).pending,undefined)
+})
+test('bare spaced PR numbers match only their own merge',()=>{
+ const q=say(-90000,'PR 92 をマージしてよいですか？')
+ assert.deepEqual(read(q).pending?.refs,['PR #92'])
+ assert.ok(read(q,say(-70000,'PR 93 をマージ済みです。')).pending)
+ assert.equal(read(q,say(-70000,'PR #92 をマージ済みです。')).pending,undefined)
+ assert.equal(read(say(-70000,'PR #92 はマージ保留です。'),say(-5000,'PR 92 をマージしました。')).blocks.length,0)
+ assert.deepEqual(read(say(-50000,'PR 92abc をマージしてよいですか？')).pending?.refs,[])
+})
+test('informal republish question is actionable and does not expose the text',()=>{
+ assert.deepEqual(read(release).pending,{reason:'配備・公開の判断',refs:[],at:now-10000})
+ assert.equal(read(say(-50000,'この色でいい？')).pending,undefined)
+ assert.equal(read(say(-50000,'公開版も出し直していい？と聞きました。')).pending,undefined)
+})
+test('after a task completes, a new question can follow an answered request',()=>{
+ const prior=say(-60000,'前の版を配備してよいですか？')
+ const answer=line(-25000,{type:'user',turnOrigin:'human',message:{content:'全部進めて'}})
+ const replay=[relay,merged,prior,answer,finished,release]
+ assert.equal(read(...replay).pending?.at,now-10000)
+ assert.equal(read(...replay,say(-1000,'切り替えの直しを push して、公開版も出し直していい？')).pending?.at,now-10000)
+ assert.equal(read(prior,finished,release).pending?.at,now-60000)
+ assert.equal(read(prior,answer,finished,prior.replace(new Date(now-60000).toISOString(),new Date(now-10000).toISOString())).pending,undefined)
+ assert.equal(read(prior,answer,codex(-12000,'user','[agmsg:1] New messages are waiting.'),release).pending,undefined)
 })

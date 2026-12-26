@@ -84,3 +84,27 @@ AnTT は配送モデル24宣言を受理。通知位置、再試行、時計、�
 ローカルの origin/main と origin/dev について、各ブランチの先頭から第一親をたどり、最大1,500件のマージを調べる。結果は60秒間再利用する。親が2つあり、件名が標準の Merge pull request 形式のものに限る。記録用コミットの末尾にも PR 番号が付くため、番号だけでは移さない。スカッシュ、リベース、未取得の履歴、番号しかない依頼、同じ PR への複数の判断依頼はこの判定の対象外。既存の会話による判定は独立して動く。
 
 WSL の AnTT で全77宣言を受理（0.31秒）。正しいマージを無視する、曖昧な対象を移す、未確認でも移す、手動状態を上書きする変更を加えると、対応する4命題の証明がそれぞれ失敗した。本文の分類と Git 履歴の正しさはモデルの前提で、合成例と実機で別に確認する。390px 幅の画面を含むテスト53件が合格した。
+
+## 2026-12-26　状況報告と作業完了後の公開依頼
+
+利用者が、解決したはずの依頼が残ると報告した。Codex が履歴を再生し、伝聞を本人の依頼として扱うこと、PR と番号の間に空白だけがある表記を拾えないこと、口語の再公開依頼を拾えないことを確認した。さらに、古い質問に回答があっても、作業完了通知の後に出た新しい質問を見落とす例があった。
+
+Claude の作業完了通知に続く質問が、回答済みの前の質問と異なる場合に、新しい判断待ちを表示する。未回答の質問は自動通知で置き換えない。番号だけの PR からリポジトリは推定しない。
+
+Claude Code クラウドで Rattle 3237c149 を使用。下記のモデルは 4.926 秒で終了コード 0。回答済み、作業完了通知、新しい質問の条件を一つずつ外した3例は、いずれも replace の証明に失敗した（終了コード 1）。入力の分類はモデルの前提である。今回の不具合は実際の履歴の再生で発見した。匿名化した回帰テスト4件は変更前に失敗し、変更後に合格した。
+
+```rust
+#![total]
+
+fn replace(asked: bool, auto_event: bool, prior: bool, answered: bool, task: bool, fresh: bool) -> bool
+    ensures { result ≡ true → asked ≡ true }
+    ensures { auto_event ≡ true → prior ≡ true → answered ≡ false → result ≡ false }
+    ensures { auto_event ≡ true → prior ≡ true → task ≡ false → result ≡ false }
+    ensures { auto_event ≡ true → prior ≡ true → fresh ≡ false → result ≡ false }
+    ensures { asked ≡ true → task ≡ true → answered ≡ true → fresh ≡ true → result ≡ true }
+{
+    asked && (!auto_event || !prior || (answered && task && fresh))
+}
+
+fn main() -> u8 { if replace(true,true,true,true,true,true) { 0 } else { 1 } }
+```

@@ -92,10 +92,10 @@ function scanner(team:string,name:string,tracker=decisionTracker()){
     else if(/^\s*(?:\d+\s*[→|]\s*)?No new messages\.\s*$/m.test(text)) settle(check,'empty')
     else settle(check,'unknown')
   }
-  function input(text:string,at:number,human:boolean){
+  function input(text:string,at:number,human:boolean,task=false){
     prompt(text,at)
     const automatic=!human || !text.trim() || /^(?:<|\[agmsg:|Another Claude session|# AGENTS\.md|This session is being continued)/i.test(text.trim())
-    tracker.observe(automatic?'automatic':'input',at,text)
+    tracker.observe(task?'task':automatic?'automatic':'input',at,text)
   }
   return (lines:string[]):Scan=>{
     let latest=0
@@ -126,7 +126,7 @@ function scanner(team:string,name:string,tracker=decisionTracker()){
       }else if((x.type==='user'||x.type==='assistant')&&x.message&&!x.isSidechain){
         parsed=true
         const content=x.message.content
-        if(typeof content==='string'&&x.type==='user') input(content,at,x.turnOrigin==='human'&&!x.isMeta)
+        if(typeof content==='string'&&x.type==='user') input(content,at,x.turnOrigin==='human'&&!x.isMeta,x.turnOrigin==='task_notification')
         if(!Array.isArray(content)) continue
         if(x.type==='assistant'){
           if(content.some(part=>part?.type==='tool_use')) tracker.observe('tool',at)
@@ -134,7 +134,7 @@ function scanner(team:string,name:string,tracker=decisionTracker()){
         }else{
           const parts=content.filter(part=>part?.type==='text').map(part=>part.text||'')
           const real=parts.filter(text=>!/^<ide_/i.test(text.trim()))
-          if(parts.length) input((real.length?real:parts).join('\n'),at,x.turnOrigin==='human'&&!x.isMeta)
+          if(parts.length) input((real.length?real:parts).join('\n'),at,x.turnOrigin==='human'&&!x.isMeta,x.turnOrigin==='task_notification')
         }
         for(const part of content){
           if(x.type==='assistant'&&part.type==='tool_use'){

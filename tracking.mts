@@ -94,7 +94,7 @@ function mergeRequest(body:string){
   const [,repo,id]=links[0]
   if(links.some(m=>m[1]!==repo||m[2]!==id)) return
   const text=body.replace(/https?:\/\/\S+/g,'')
-  if([...text.matchAll(/#(\d+)/g)].some(m=>m[1]!==id)) return
+  if([...text.matchAll(/(?:#|\bPR[ \t]+)(\d+)\b/gi)].some(m=>m[1]!==id)) return
   // Require a decision about the PR itself, not a mention of a past merge.
   const action=/(?:Ready化|マージ|統合)\s*(?:して(?:も)?(?:よい|いい|良い|ください)|しましょうか|の?(?:承認|許可|可否|判断)|を(?:お願い|進め)|に進めて)/i
   const combined=/Ready化と[^。！？?\n]{1,40}(?:へ|に)進めて(?:も)?(?:よい|いい|良い)/i

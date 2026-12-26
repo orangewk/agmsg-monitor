@@ -1008,7 +1008,7 @@ function pullLinks(refs){
       a.target='_blank'
       a.rel='noreferrer noopener'
       row.append(a)
-    }else if(/^PR\s*#\d+$/i.test(ref)) row.append(el('b',ref))
+    }else if(/^PR(?:[ \t]*#|[ \t]+)\d+$/i.test(ref)) row.append(el('b',ref.replace(/^PR[ \t]+(?=\d)/i,'PR #')))
   }
   return row
 }
@@ -1092,7 +1092,7 @@ function callRow(item){
     else article.append(el('small',timestamp(e.reply)+' 入力 → '+timestamp(e.action)+' 操作 → '+timestamp(e.at)+' 関連する完了報告'+(e.integrated?' → '+timestamp(e.integrated)+' 統合を確認':e.integrated===null?' · 統合履歴の取得失敗':'')),pullLinks(e.refs))
   }
   if(decisionTag.test(item.body)){
-    article.append(pullLinks(item.body.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*\b|\bPR\s*#\d+/gi)??[]))
+    article.append(pullLinks(item.body.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*\b|\bPR(?:[ \t]*#|[ \t]+)[1-9]\d*\b/gi)??[]))
   }
   const action=el('button',item.done?'未対応に戻す':'対応済みにする')
   action.onclick=async()=>{
