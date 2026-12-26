@@ -79,7 +79,9 @@ export function busData(dir: string, now = Date.now()) {
 export function busHead(dir: string): {head: string | null, committed_at: string | null} {
   // Keep Windows from running a git.exe that sits in the current directory, such as the bus itself.
   process.env.NoDefaultCurrentDirectoryInExePath = '1'
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name)))
+  // Stay local even in a partial clone, and date the real HEAD rather than a replacement (git replace).
+  const env = {...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name))),
+    GIT_NO_LAZY_FETCH: '1', GIT_NO_REPLACE_OBJECTS: '1'}
   const git = (...args: string[]) => execFileSync('git', ['-C', dir, ...args],
     {encoding: 'utf8', env, timeout: 5000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore']}).trim()
   try {

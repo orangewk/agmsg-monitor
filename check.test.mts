@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {copyFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync} from 'node:fs'
+import {copyFileSync, mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync} from 'node:fs'
 import {execFileSync} from 'node:child_process'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {fileURLToPath} from 'node:url'
+import {fileURLToPath, pathToFileURL} from 'node:url'
 import {summary, busData, busSummary, busCalls, pcCalls} from './agmsg-monitor/check.mts'
 
 const flag = {kind:'reply', from:'a', to:'b', at:'2026-01-01T00:00:00Z', count:1}
@@ -93,6 +93,28 @@ test('bus output separates no candidates from unknown and dates the clone HEAD',
     {cwd: clone, encoding: 'utf8', env: {...env, ...extra}}))
   assert.deepEqual(cli({GIT_DIR: join(root, 'missing')}).bus, out.bus)
   assert.deepEqual(cli({PATH: root, Path: root}).bus, unknown) // git not installed
+
+  // A partial clone without the HEAD commit stays unknown instead of fetching it.
+  const origin = join(root, 'origin'), partial = join(root, 'partial')
+  make(origin)
+  git(origin, 'init', '-q')
+  git(origin, 'config', 'uploadpack.allowFilter', 'true')
+  git(origin, 'add', '.')
+  git(origin, 'commit', '-q', '-m', 'bus')
+  git(root, 'clone', '-q', '--no-local', '--filter=blob:none', pathToFileURL(origin).href, partial)
+  const pack = join(partial, '.git', 'objects', 'pack')
+  rmSync(pack, {recursive: true, force: true})
+  mkdirSync(pack)
+  assert.deepEqual(busSummary(partial, 'home', now).bus, unknown)
+  assert.deepEqual(readdirSync(pack), [])
+
+  // A replaced HEAD is still dated by the real commit.
+  const other = execFileSync('git', ['-C', origin, '-c', 'user.name=t', '-c', 'user.email=t@example.com',
+    'commit-tree', '-m', 'newer', 'HEAD^{tree}'], {encoding: 'utf8',
+    env: {...cleanEnv(), GIT_AUTHOR_DATE: '2025-12-31T00:00:00Z', GIT_COMMITTER_DATE: '2025-12-31T00:00:00Z'}}).trim()
+  git(origin, 'replace', 'HEAD', other)
+  assert.deepEqual(busSummary(origin, 'home', now).bus,
+    {head: git(origin, 'rev-parse', 'HEAD'), committed_at: '2025-12-01T00:00:00.000Z'})
 
   // Plain directories work, and never borrow the HEAD of a repository around them.
   const plain = join(root, 'plain'), nested = join(clone, 'copy')
