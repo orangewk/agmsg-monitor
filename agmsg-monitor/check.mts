@@ -53,7 +53,7 @@ function busMessages(dir: string, team: string) {
       if (typeof event.id !== 'string' || typeof event.from !== 'string' || typeof event.to !== 'string' ||
           typeof at !== 'string' || !Number.isFinite(Date.parse(at)) ||
           // A name that agmsg would refuse, or text after a time, may hold a link or a message, so it must not leave.
-          !/^[\dTZ:.+ -]+$/.test(at) ||
+          !/^[\dTZ:.+ -]+$/i.test(at) ||
           !agentName.test(event.from) || !agentName.test(event.to)) { broken = true; continue }
       if (typeof event.body !== 'string') broken = true // kept, but whether it asks something is unknown
       sent.set(event.id, {from: event.from, to: event.to, at, body: typeof event.body === 'string' ? event.body : undefined,

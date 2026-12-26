@@ -211,6 +211,7 @@ test('a cloned bus reports teams it could not read in full', t => {
   write('answered', ask('a'), sent('2', 'orange', 'a', '2026-01-01T00:05:00Z', 'A で'),
     JSON.stringify({type:'message_read', ref:'1', at:'2026-01-01T00:01:00Z', env:'x'}))
   write('japanese', ask('担当 一'))
+  write('lower', sent('1', 'a', 'orange', '2026-01-01t00:00:00z', '【判断】private'))
   write('torn', ask('b'), ask('c').slice(0, 60))
   write('noid', JSON.stringify({type:'message_sent', from:'a', to:'orange', body:'【判断】private', created_at:'2026-01-01T00:00:00Z'}))
   write('badname', ask('https://claude.ai/code/private'), sent('2', 'd', 'orange', '2026-01-01T00:00:00Z', '【質問】private'))
@@ -227,6 +228,7 @@ test('a cloned bus reports teams it could not read in full', t => {
   assert.ok(!JSON.stringify(out).includes('private'))
   assert.deepEqual(out.calls.map(c => [c.team, c.from, c.maybe_answered]).sort(),
     [['answered', 'a', true], ['badname', 'd', false], ['duplicate', 'a', false], ['japanese', '担当 一', false],
+      ['lower', 'a', false],
       ['same', 'a', true], ['torn', 'b', false], ['unreadable', 'e', false]])
   assert.deepEqual(out.failed, ['badname', 'nobody', 'noid', 'torn', 'unreadable'])
   assert.deepEqual(out.missing, ['quiet'])
