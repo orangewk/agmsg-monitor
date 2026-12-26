@@ -110,6 +110,7 @@ test('bus output separates no candidates from unknown and dates the clone HEAD',
   git(origin, 'add', '.')
   git(origin, 'commit', '-q', '-m', 'bus')
   git(root, 'clone', '-q', '--no-local', '--filter=blob:none', pathToFileURL(origin).href, partial)
+  assert.equal(busSummary(partial, 'home', now).bus.head, git(partial, 'rev-parse', 'HEAD')) // nothing missing
   const pack = join(partial, '.git', 'objects', 'pack')
   rmSync(pack, {recursive: true, force: true})
   mkdirSync(pack)

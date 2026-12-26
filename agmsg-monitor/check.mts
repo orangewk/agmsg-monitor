@@ -91,15 +91,21 @@ export function busData(dir: string, now = Date.now()) {
 export function busHead(dir: string): {head: string | null, committed_at: string | null} {
   // Keep Windows from running a git.exe that sits in the current directory, such as the bus itself.
   process.env.NoDefaultCurrentDirectoryInExePath = '1'
-  // Stay local even in a partial clone (Git before 2.45 knows only the protocol list),
-  // and date the real HEAD rather than a replacement (git replace).
+  // Date the real HEAD rather than a replacement (git replace).
   const env = {...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name))),
-    GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: 'none', GIT_NO_REPLACE_OBJECTS: '1'}
+    GIT_NO_REPLACE_OBJECTS: '1'}
   const git = (...args: string[]) => execFileSync('git', ['-C', dir, ...args],
     {encoding: 'utf8', env, timeout: 5000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore']}).trim()
   try {
     if (git('rev-parse', '--is-inside-work-tree', '--show-prefix') !== 'true') throw new Error('Not a clone root')
-    const [head, date] = git('log', '-1', '--no-show-signature', '--format=%H %cI').split(' ')
+    // A partial clone fetches a missing commit by itself. Git before 2.45 cannot turn that off, refuses the option
+    // and so leaves HEAD unknown there; other clones do not need it.
+    let partial = true
+    try { git('config', '--get-regexp', '^(extensions\\.partialclone|remote\\..*\\.(promisor|partialclonefilter))$') } catch (e) {
+      if ((e as {status?: number}).status !== 1) throw e // 1 means no such setting
+      partial = false
+    }
+    const [head, date] = git(...(partial ? ['--no-lazy-fetch'] : []), 'log', '-1', '--no-show-signature', '--format=%H %cI').split(' ')
     return {head, committed_at: new Date(date).toISOString()}
   } catch {
     return {head: null, committed_at: null}
