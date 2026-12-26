@@ -145,7 +145,9 @@ On a machine with clones of this repository and an agmsg bus using `events/<team
 node agmsg-monitor/check.mts --bus <path-to-bus> [team]
 ```
 
-This reads the bus once without writing to it. The JSON uses the same format and omits message bodies. It checks the last 100 messages per team for possible delays (`reply`) and repeated text (`repeat`). Some participants omit read receipts, so the command skips unread detection and lists `unread` and `members` under `incomplete`.
+This reads the bus once without writing to it. The JSON adds `scope` and `bus` to the usual format and omits message bodies. It checks the last 100 messages per team for possible delays (`reply`) and repeated text (`repeat`). Some participants omit read receipts, so the command skips unread detection and lists `unread` and `members` under `incomplete`.
+
+Empty `candidates` means nothing was found within `scope.computed`. `scope.partial` lists teams where broken lines or messages with an invalid name or time were skipped, so zero candidates there does not mean all clear. Items in `scope.not_computed` were not checked, and replies sent outside the bus are invisible. `at` is the time of the run. `bus.head` and `bus.committed_at` give the clone's HEAD and its commit time, not the last sync. The run reads the files on disk, so uncommitted changes count too. If they are old, hold off on conclusions and update the clone first. Both are null when unavailable, for example in a directory that is not a Git clone.
 
 ## List open asks to a person without bodies
 
