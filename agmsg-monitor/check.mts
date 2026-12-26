@@ -64,9 +64,11 @@ function busMessages(dir: string, team: string) {
 // and only reply and repeat candidates are computed. Nothing is written to the bus.
 export function busData(dir: string, now = Date.now()) {
   const teams = busTeams(dir)
+  const partial: string[] = [] // teams with broken lines, which were skipped
   const groups = teams.map(team => {
-    const {sent, error} = busMessages(dir, team)
+    const {sent, broken, error} = busMessages(dir, team)
     if (error) throw error
+    if (broken) partial.push(team)
     // Same window as the monitor: the latest 100 messages of the team.
     const messages = [...sent.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).slice(-100)
     return {
@@ -75,7 +77,7 @@ export function busData(dir: string, now = Date.now()) {
       flags: findFlags(messages, null, now)
     }
   })
-  return {at: now, groups}
+  return {at: now, groups, partial}
 }
 
 // The clone's HEAD. The summary reads the files on disk, which may hold uncommitted changes.
@@ -84,9 +86,10 @@ export function busData(dir: string, now = Date.now()) {
 export function busHead(dir: string): {head: string | null, committed_at: string | null} {
   // Keep Windows from running a git.exe that sits in the current directory, such as the bus itself.
   process.env.NoDefaultCurrentDirectoryInExePath = '1'
-  // Stay local even in a partial clone, and date the real HEAD rather than a replacement (git replace).
+  // Stay local even in a partial clone (Git before 2.45 knows only the protocol list),
+  // and date the real HEAD rather than a replacement (git replace).
   const env = {...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name))),
-    GIT_NO_LAZY_FETCH: '1', GIT_NO_REPLACE_OBJECTS: '1'}
+    GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: 'none', GIT_NO_REPLACE_OBJECTS: '1'}
   const git = (...args: string[]) => execFileSync('git', ['-C', dir, ...args],
     {encoding: 'utf8', env, timeout: 5000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore']}).trim()
   try {
@@ -100,9 +103,9 @@ export function busHead(dir: string): {head: string | null, committed_at: string
 
 // The --bus output: the usual summary plus what was and was not computed, and the clone's HEAD.
 export function busSummary(dir: string, team?: string, now = Date.now()) {
-  const bus = busHead(dir)
-  return {...summary(busData(dir, now), team),
-    scope: {computed: ['reply', 'repeat'], not_computed: ['unread', 'mutual', 'members']}, bus}
+  const data = busData(dir, now)
+  return {...summary(data, team), scope: {computed: ['reply', 'repeat'], not_computed: ['unread', 'mutual', 'members'],
+    partial: data.partial.filter(name => team === undefined || name === team)}, bus: busHead(dir)}
 }
 
 // Asks addressed to a person (the monitor's recipient, e.g. orange), without bodies.

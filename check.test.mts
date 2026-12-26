@@ -63,7 +63,7 @@ test('bus output separates no candidates from unknown and dates the clone HEAD',
       from: 'a', to: 'b', body: '【完了】private', created_at: '2025-12-01T00:00:00Z'}) + '\n')
   }
   const now = Date.parse('2026-01-01T00:00:00Z')
-  const scope = {computed: ['reply', 'repeat'], not_computed: ['unread', 'mutual', 'members']}
+  const scope = {computed: ['reply', 'repeat'], not_computed: ['unread', 'mutual', 'members'], partial: [] as string[]}
   const unknown = {head: null, committed_at: null}
 
   const clone = join(root, 'clone')
@@ -84,6 +84,13 @@ test('bus output separates no candidates from unknown and dates the clone HEAD',
   const dirty = busSummary(clone, 'home', now)
   assert.equal(dirty.candidates.length, 1)
   assert.deepEqual(dirty.bus, out.bus)
+
+  // A broken line is skipped, and its team is named so that zero candidates is not read as all clear.
+  mkdirSync(join(clone, 'events', 'torn'))
+  writeFileSync(join(clone, 'events', 'torn', 'x.202512.jsonl'), '{"type":"message_sent","id":"1","from":"a"')
+  assert.deepEqual(busSummary(clone, 'torn', now).candidates, [])
+  assert.deepEqual(busSummary(clone, 'torn', now).scope.partial, ['torn'])
+  assert.deepEqual(busSummary(clone, 'home', now).scope.partial, [])
 
   // The command line ignores GIT_DIR and a git.exe planted in the bus.
   if (process.platform === 'win32') copyFileSync(join(process.env.SystemRoot!, 'System32', 'hostname.exe'), join(clone, 'git.exe'))
