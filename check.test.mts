@@ -167,6 +167,33 @@ test('a cloned bus resolves an ask only by an explicit reply', t => {
   assert.throws(() => busCalls(dir, 'orange'))
 })
 
+test('a cloned bus reports teams it could not read in full', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'bus-'))
+  t.after(() => rmSync(dir, {recursive: true, force: true}))
+  // The fields agmsg itself exports: no reply_to and no ref on message_sent.
+  const sent = (id: string, from: string, to: string, at: string, body: string) =>
+    JSON.stringify({type:'message_sent', id, env:'x', team:'t', from, to, body, created_at:at})
+  const ask = (from: string) => sent('1', from, 'orange', '2026-01-01T00:00:00Z', '【判断】private')
+  const write = (team: string, ...lines: string[]) => {
+    mkdirSync(join(dir, 'events', team), {recursive: true})
+    writeFileSync(join(dir, 'events', team, 'x.202601.jsonl'), lines.join('\n') + '\n')
+  }
+  write('answered', ask('a'), sent('2', 'orange', 'a', '2026-01-01T00:05:00Z', 'A で'),
+    JSON.stringify({type:'message_read', ref:'1', at:'2026-01-01T00:01:00Z', env:'x'}))
+  write('japanese', ask('担当 一'))
+  write('torn', ask('b'), ask('c').slice(0, 60))
+  write('noid', JSON.stringify({type:'message_sent', from:'a', to:'orange', body:'【判断】private', created_at:'2026-01-01T00:00:00Z'}))
+  write('badname', ask('https://claude.ai/code/private'), sent('2', 'd', 'orange', '2026-01-01T00:00:00Z', '【質問】private'))
+  write('quiet', sent('1', 'a', 'b', '2026-01-01T00:00:00Z', 'private'))
+  mkdirSync(join(dir, 'events', 'unreadable', 'x.202601.jsonl'), {recursive: true}) // a directory cannot be read as a file
+  const out = busCalls(dir, 'orange', Date.parse('2026-01-01T01:00:00Z'))
+  assert.ok(!JSON.stringify(out).includes('private'))
+  assert.deepEqual(out.calls.map(c => [c.team, c.from, c.maybe_answered]).sort(),
+    [['answered', 'a', true], ['badname', 'd', false], ['japanese', '担当 一', false], ['torn', 'b', false]])
+  assert.deepEqual(out.failed, ['badname', 'noid', 'torn', 'unreadable'])
+  assert.deepEqual(out.missing, ['quiet'])
+})
+
 test('outbound activity is retained without message content',()=>{
  const active={...flag,kind:'unread',active:true,body:'private'}
  const result=summary({at:0,groups:[{...data.groups[0],flags:[active]}]})
