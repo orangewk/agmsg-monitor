@@ -35,8 +35,10 @@ function busMessages(dir: string, team: string) {
   const root = join(dir, 'events')
   const sent = new Map<string, {from: string, to: string, at: string, body?: string, reply_to?: string, ref?: string}>()
   let broken = false // some line could not be read as an event
-  let error: unknown // a file that could not be read; the other files are still used
-  for (const file of readdirSync(join(root, team)).filter(name => name.endsWith('.jsonl')).sort()) {
+  let error: unknown // a directory or file that could not be read; the other files are still used
+  let files: string[] = []
+  try { files = readdirSync(join(root, team)).filter(name => name.endsWith('.jsonl')).sort() } catch (e) { error = e }
+  for (const file of files) {
     let text
     try { text = readFileSync(join(root, team, file), 'utf8') } catch (e) { error = e; continue }
     for (const line of text.split(/\r?\n/)) {
@@ -48,7 +50,10 @@ function busMessages(dir: string, team: string) {
       if (sent.has(event.id)) continue
       const at = event.at ?? event.created_at
       if (typeof event.id !== 'string' || typeof event.from !== 'string' || typeof event.to !== 'string' ||
-          typeof at !== 'string' || !Number.isFinite(Date.parse(at))) { broken = true; continue }
+          typeof at !== 'string' || !Number.isFinite(Date.parse(at)) ||
+          // A name that agmsg would refuse, or text after a time, may hold a link or a message, so it must not leave.
+          !/^[\dTZ:.+ -]+$/.test(at) ||
+          !agentName.test(event.from) || !agentName.test(event.to)) { broken = true; continue }
       if (typeof event.body !== 'string') broken = true // kept, but whether it asks something is unknown
       sent.set(event.id, {from: event.from, to: event.to, at, body: typeof event.body === 'string' ? event.body : undefined,
         reply_to: typeof event.reply_to === 'string' ? event.reply_to : undefined,
@@ -125,8 +130,7 @@ export function busCalls(dir: string, recipient: string, now = Date.now()) {
   if (!teams.length) throw new Error('No teams')
   for (const team of teams) {
     const {sent, broken, error} = busMessages(dir, team)
-    // A sender that agmsg would refuse as a name may hold a link or other text, so it must not leave.
-    if (error || broken || [...sent.values()].some(m => m.to === recipient && !agentName.test(m.from))) failed.push(team)
+    if (error || broken) failed.push(team)
     else if (![...sent.values()].some(m => m.from === recipient || m.to === recipient)) missing.push(team)
     const resolved = new Set<string>()
     const lastTo = new Map<string, number>()
@@ -135,7 +139,7 @@ export function busCalls(dir: string, recipient: string, now = Date.now()) {
       lastTo.set(m.to, Math.max(lastTo.get(m.to) ?? 0, Date.parse(m.at)))
     }
     for (const [id, m] of sent) {
-      if (m.to !== recipient || m.from === recipient || resolved.has(id) || !agentName.test(m.from)) continue
+      if (m.to !== recipient || m.from === recipient || resolved.has(id)) continue
       const key = createHash('sha256').update(JSON.stringify([team, id, m.at, m.from])).digest('hex')
       const call = callOf(team, m.from, m.at, m.body, key, (lastTo.get(m.from) ?? 0) >= Date.parse(m.at))
       if (call) calls.push(call)
