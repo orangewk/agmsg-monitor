@@ -207,13 +207,22 @@ test('a cloned bus reports teams it could not read in full', t => {
   write('noid', JSON.stringify({type:'message_sent', from:'a', to:'orange', body:'【判断】private', created_at:'2026-01-01T00:00:00Z'}))
   write('badname', ask('https://claude.ai/code/private'), sent('2', 'd', 'orange', '2026-01-01T00:00:00Z', '【質問】private'))
   write('quiet', sent('1', 'a', 'b', '2026-01-01T00:00:00Z', 'private'))
-  mkdirSync(join(dir, 'events', 'unreadable', 'x.202601.jsonl'), {recursive: true}) // a directory cannot be read as a file
+  write('same', ask('a'), sent('2', 'orange', 'a', '2026-01-01T00:00:00Z', 'A で')) // agmsg stores whole seconds
+  write('nobody', JSON.stringify({type:'message_sent', id:'1', from:'a', to:'orange', body:1, created_at:'2026-01-01T00:00:00Z'}))
+  write('duplicate', ask('a'), JSON.stringify({type:'message_sent', id:'1', from:'a', to:'orange', created_at:{toString:null}}))
+  write('unreadable', ask('e'))
+  mkdirSync(join(dir, 'events', 'unreadable', 'y.202601.jsonl')) // a directory cannot be read as a file
   const out = busCalls(dir, 'orange', Date.parse('2026-01-01T01:00:00Z'))
   assert.ok(!JSON.stringify(out).includes('private'))
   assert.deepEqual(out.calls.map(c => [c.team, c.from, c.maybe_answered]).sort(),
-    [['answered', 'a', true], ['badname', 'd', false], ['japanese', '担当 一', false], ['torn', 'b', false]])
-  assert.deepEqual(out.failed, ['badname', 'noid', 'torn', 'unreadable'])
+    [['answered', 'a', true], ['badname', 'd', false], ['duplicate', 'a', false], ['japanese', '担当 一', false],
+      ['same', 'a', true], ['torn', 'b', false], ['unreadable', 'e', false]])
+  assert.deepEqual(out.failed, ['badname', 'nobody', 'noid', 'torn', 'unreadable'])
   assert.deepEqual(out.missing, ['quiet'])
+  // Counting candidates still stops on an unreadable file, and ignores a broken repeat of a known id.
+  assert.throws(() => busData(dir))
+  rmSync(join(dir, 'events', 'unreadable'), {recursive: true})
+  assert.equal(busData(dir).groups.find(g => g.team === 'duplicate')?.messages?.length, 1)
 })
 
 test('outbound activity is retained without message content',()=>{

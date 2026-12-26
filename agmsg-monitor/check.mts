@@ -36,23 +36,27 @@ function busMessages(dir: string, team: string) {
   const root = join(dir, 'events')
   const sent = new Map<string, {from: string, to: string, at: string, body?: string, reply_to?: string, ref?: string}>()
   let broken = false // some line could not be read as an event
+  let error: unknown // a file that could not be read; the other files are still used
   for (const file of readdirSync(join(root, team)).filter(name => name.endsWith('.jsonl')).sort()) {
-    for (const line of readFileSync(join(root, team, file), 'utf8').split(/\r?\n/)) {
+    let text
+    try { text = readFileSync(join(root, team, file), 'utf8') } catch (e) { error = e; continue }
+    for (const line of text.split(/\r?\n/)) {
       if (!line.trim()) continue
       let event
       try { event = JSON.parse(line) } catch { broken = true; continue }
       if (event === null || typeof event !== 'object' || Array.isArray(event)) { broken = true; continue }
       if ((event.type ?? 'message_sent') !== 'message_sent') continue
+      if (sent.has(event.id)) continue
       const at = event.at ?? event.created_at
       if (typeof event.id !== 'string' || typeof event.from !== 'string' || typeof event.to !== 'string' ||
-          !Number.isFinite(Date.parse(at))) { broken = true; continue }
-      if (sent.has(event.id)) continue
+          typeof at !== 'string' || !Number.isFinite(Date.parse(at))) { broken = true; continue }
+      if (typeof event.body !== 'string') broken = true // kept, but whether it asks something is unknown
       sent.set(event.id, {from: event.from, to: event.to, at, body: typeof event.body === 'string' ? event.body : undefined,
         reply_to: typeof event.reply_to === 'string' ? event.reply_to : undefined,
         ref: typeof event.ref === 'string' ? event.ref : undefined})
     }
   }
-  return {sent, broken}
+  return {sent, broken, error}
 }
 
 // Reads a cloned git bus (events/<team>/<env>.YYYYMM.jsonl) without the PC monitor.
@@ -61,7 +65,8 @@ function busMessages(dir: string, team: string) {
 export function busData(dir: string, now = Date.now()) {
   const teams = busTeams(dir)
   const groups = teams.map(team => {
-    const {sent} = busMessages(dir, team)
+    const {sent, error} = busMessages(dir, team)
+    if (error) throw error
     // Same window as the monitor: the latest 100 messages of the team.
     const messages = [...sent.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).slice(-100)
     return {
@@ -136,7 +141,7 @@ export function pcCalls(data: {items: {key: string, team: string, from: string, 
 // Reads asks to recipient from a cloned git bus. An ask is resolved only by a message
 // from the recipient that names its id in reply_to or ref (order is not checked, clocks differ).
 // agmsg's own export writes neither field, so there an answered ask stays listed with maybe_answered.
-// Any other later message to the same sender (another topic, or one of two asks) also only sets maybe_answered.
+// Any other message to the same sender at the same second or later (another topic, or one of two asks) also only sets maybe_answered.
 // Teams where the recipient never appears go to missing, so a misspelled name is not read as no asks.
 // Teams that could not be read in full go to failed; the asks that could be read are still listed.
 export function busCalls(dir: string, recipient: string, now = Date.now()) {
@@ -147,11 +152,9 @@ export function busCalls(dir: string, recipient: string, now = Date.now()) {
   const teams = busTeams(dir)
   if (!teams.length) throw new Error('No teams')
   for (const team of teams) {
-    let read
-    try { read = busMessages(dir, team) } catch { failed.push(team); continue }
-    const {sent} = read
+    const {sent, broken, error} = busMessages(dir, team)
     // A sender that agmsg would refuse as a name may hold a link or other text, so it must not leave.
-    if (read.broken || [...sent.values()].some(m => m.to === recipient && !agentName.test(m.from))) failed.push(team)
+    if (error || broken || [...sent.values()].some(m => m.to === recipient && !agentName.test(m.from))) failed.push(team)
     else if (![...sent.values()].some(m => m.from === recipient || m.to === recipient)) missing.push(team)
     const resolved = new Set<string>()
     const lastTo = new Map<string, number>()
@@ -162,7 +165,7 @@ export function busCalls(dir: string, recipient: string, now = Date.now()) {
     for (const [id, m] of sent) {
       if (m.to !== recipient || m.from === recipient || resolved.has(id) || !agentName.test(m.from)) continue
       const key = createHash('sha256').update(JSON.stringify([team, id, m.at, m.from])).digest('hex')
-      const call = callOf(team, m.from, m.at, m.body, key, (lastTo.get(m.from) ?? 0) > Date.parse(m.at))
+      const call = callOf(team, m.from, m.at, m.body, key, (lastTo.get(m.from) ?? 0) >= Date.parse(m.at))
       if (call) calls.push(call)
     }
   }
