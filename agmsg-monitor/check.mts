@@ -120,10 +120,26 @@ export function busSummary(dir: string, team?: string, now = Date.now()) {
 }
 
 // Asks addressed to a person (the monitor's recipient, e.g. orange), without bodies.
-// Only the leading tag and explicit pull-request references leave the client.
-type Call = {team: string, from: string, at: string, tag: string, refs: string[], key: string, maybe_answered: boolean}
+// Only the leading tag, the subject the sender marked as one and explicit pull-request references leave the client.
+type Call = {team: string, from: string, at: string, tag: string, subject: string | null, refs: string[], key: string, maybe_answered: boolean}
 const callWindow = 7 * 86400000
 const tags = /^【(判断|承認|質問|相談|依頼|確認)】/
+// The sender writes "【判断】件名: ..." on the first line. Nothing is guessed from the rest of the body.
+const subjectLine = /^[ \t\u3000]*【(?:判断|承認|質問|相談|依頼|確認)】[ \t\u3000]*件名[ \t\u3000]*[:：]([^\r\n\u2028\u2029]*)/
+// Links, mail addresses, tokens (a known prefix, then 6 or more characters with a digit) and other runs of 32 or more. A subject with one is dropped whole, not trimmed.
+const unsafeSubject = new RegExp([
+  String.raw`:\/\/|\bdata:[a-z]*[\/;,]|\bfile:(?:\/|[a-z]:)|\bmailto:[a-z0-9?]|\bjavascript:[a-z]|\bwww\.|[a-z0-9-]\.[a-z]{2,}\/`,
+  String.raw`[^\s@]@[^\s@]+\.[^\s@]`,
+  String.raw`\b(?:bearer\s+|gh[a-z]_|github_pat_|sk-|xox[a-z]-)(?=[\w.~+\/=-]*\d)[\w.~+\/=-]{6,}|[a-z0-9_+\/=.-]{32,}`,
+  String.raw`[\p{Cc}\p{Cf}]`
+].join('|'), 'iu')
+
+// Takes the untrimmed body, so that a later line never counts as the first.
+export function subjectOf(body: string): string | null {
+  const subject = body.match(subjectLine)?.[1].trim()
+  // Full-width letters are folded only for the check; the subject leaves as written.
+  return subject && [...subject].length <= 40 && !unsafeSubject.test(subject.normalize('NFKC')) ? subject : null
+}
 
 export function callOf(team: string, from: string, at: string, body: unknown, key: string, maybe_answered = false): Call | null {
   const time = Date.parse(at)
@@ -133,7 +149,7 @@ export function callOf(team: string, from: string, at: string, body: unknown, ke
   if (!tag) return null
   const refs = [...new Set(text.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*\b|\bPR\s*#\d+/gi) ?? [])]
   // Rewrite the time so that no free text in the field can leave.
-  return {team, from, at: new Date(time).toISOString(), tag, refs: refs.slice(0, 3), key, maybe_answered}
+  return {team, from, at: new Date(time).toISOString(), tag, subject: typeof body === 'string' ? subjectOf(body) : null, refs: refs.slice(0, 3), key, maybe_answered}
 }
 
 // Times slightly ahead of now stay listed: senders on other machines have their own clocks.
