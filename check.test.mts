@@ -175,7 +175,8 @@ test('an ask shows only the subject its sender marked', t => {
   assert.equal(subjectOf('【相談】件名: orangewk/agmsg-monitor#42 の件'), 'orangewk/agmsg-monitor#42 の件')
   assert.equal(subjectOf('【判断】件名: ＡＰＩ①の確認'), 'ＡＰＩ①の確認') // left as written
   assert.equal(subjectOf('【判断】件名: ' + '㍿'.repeat(11)), '㍿'.repeat(11))
-  assert.equal(subjectOf('【判断】件名: task-list の data 更新'), 'task-list の data 更新')
+  for (const plain of ['task-list の data 更新', 'Bearer 認証の確認', 'Bearer token の更新', 'data: 更新確認', 'file: 名前の変更', 'SK-II の件', 'v1.9.6/v1.9.5 の比較'])
+    assert.equal(subjectOf('【判断】件名: ' + plain), plain)
   // Both sources carry it.
   const ask = {key:'k', team:'t', from:'a', at, body:'【判断】件名: 配備確認\nprivate'}
   assert.equal(pcCalls({items:[ask]}, Date.parse(at)).calls[0].subject, '配備確認')
