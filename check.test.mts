@@ -165,7 +165,7 @@ test('asks to a person keep only tag, refs and timing', () => {
   assert.deepEqual(out.missing, ['quiet'])
 })
 
-test('an ask shows only the subject its sender marked', () => {
+test('an ask shows only the subject its sender marked', t => {
   const at = '2026-01-01T00:00:00Z'
   const call = callOf('t', 'a', at, '【判断】件名: PR #42 のマージ\nprivate body', 'k')
   assert.deepEqual([call?.subject, call?.refs], ['PR #42 のマージ', ['PR #42']])
@@ -173,7 +173,21 @@ test('an ask shows only the subject its sender marked', () => {
   assert.equal(subjectOf('【承認】　件名：配備の時刻\r\nprivate'), '配備の時刻')
   assert.equal(subjectOf('【質問】件名: ' + 'あ'.repeat(40)), 'あ'.repeat(40))
   assert.equal(subjectOf('【相談】件名: orangewk/agmsg-monitor#42 の件'), 'orangewk/agmsg-monitor#42 の件')
+  assert.equal(subjectOf('【判断】件名: ＡＰＩ①の確認'), 'ＡＰＩ①の確認') // left as written
+  assert.equal(subjectOf('【判断】件名: ' + '㍿'.repeat(11)), '㍿'.repeat(11))
+  assert.equal(subjectOf('【判断】件名: task-list の data 更新'), 'task-list の data 更新')
+  // Both sources carry it.
+  const ask = {key:'k', team:'t', from:'a', at, body:'【判断】件名: 配備確認\nprivate'}
+  assert.equal(pcCalls({items:[ask]}, Date.parse(at)).calls[0].subject, '配備確認')
+  const dir = mkdtempSync(join(tmpdir(), 'bus-'))
+  t.after(() => rmSync(dir, {recursive: true, force: true}))
+  mkdirSync(join(dir, 'events', 't'), {recursive: true})
+  writeFileSync(join(dir, 'events', 't', 'x.202601.jsonl'),
+    JSON.stringify({type:'message_sent', id:'1', from:'a', to:'orange', body:ask.body, created_at:at}) + '\n')
+  assert.equal(busCalls(dir, 'orange', Date.parse(at)).calls[0].subject, '配備確認')
   for (const text of [
+    '\n【判断】件名: private', '【判断】件名: \u2028private', '【判断】件名: data:text/plain,hello', '【判断】件名: 利用者@例え.テスト',
+    '【判断】件名: Bearer abc123XYZ', '【判断】件名: sk-abc123',
     '【判断】private', '【判断】private 件名: x', '【判断】\n件名: private', '件名: private', '【報告】件名: private',
     '【判断】件名:', '【判断】件名: \nprivate', '【判断】件名: ' + 'あ'.repeat(41),
     '【判断】件名: https://claude.ai/code/private', '【判断】件名: ｈｔｔｐｓ：／／example.com', '【判断】件名: claude.ai/code/private',
