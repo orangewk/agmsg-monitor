@@ -416,7 +416,7 @@ const handle: RequestListener = async (req, res) => {
       current = {team, time: lastVisit, result: collect(team)}
     }
     const snapshot = await current.result
-    res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({...snapshot, teams, teamLabels:settings.teamLabels, serverAt:Date.now()}))
+    res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({...snapshot, teams, teamLabels:settings.teamLabels, activityTeams:teams.filter(team=>Array.isArray(settings.activityTeams)&&settings.activityTeams.includes(team)), serverAt:Date.now()}))
   } catch {
     res.writeHead(503).end()
   }

@@ -122,6 +122,14 @@ footer{margin:20px 0}
 .flagRow button{min-height:44px}
 #office small{font-size:12px}
 #office #scope{margin-left:auto}
+#activity{margin-top:12px}
+#activityTeams{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:5px}
+#activityTeams button{text-align:left;padding:8px 10px;background:#182431;border-radius:10px;overflow-wrap:anywhere;min-width:0}
+#activityTeams b{font-size:14px}
+#activityTeams small{display:block}
+.activityPlot{display:flex;align-items:flex-end;gap:3px;height:21px;margin:5px 0}
+.activityBar{flex:1;background:#39495c;border-radius:2px}
+.activityBar.sent{background:#69d9be}
 #atAGlance{margin-top:7px;display:block}
 summary:focus-visible,button:focus-visible{outline:2px solid #98eeda}
 @media(max-width:600px){
@@ -168,6 +176,10 @@ summary:focus-visible,button:focus-visible{outline:2px solid #98eeda}
 <button data-panel="auto">自動集約<b id="batches">…</b></button>
 </div>
 <small id="atAGlance"></small>
+<div id="activity" hidden>
+<small>チームの交信　直近24時間・右が最新</small>
+<div id="activityTeams"></div>
+</div>
 </div>
 <section id="actions">
 <div class="row"><h2>あなたが動かせる仕事</h2><small class="push" id="actionCount">確認中</small></div>
@@ -596,8 +608,47 @@ function flagRow(f){
   article.append(actions)
   return article
 }
+function showActivity(groups){
+  const names=snapshot?.activityTeams||[]
+  byId('activity').hidden=!names.length
+  byId('activityTeams').replaceChildren(...names.map(team=>{
+    const g=groups.find(item=>item.team===team)
+    const card=el('button','')
+    card.append(el('b',teamLabel(team)))
+    card.onclick=async()=>{
+      await enterTeam(team)
+      if(!wide&&snapshot?.team===team) byId('atlasNav').scrollIntoView({block:'start'})
+    }
+    if(flowError||!Array.isArray(g?.messages)){
+      card.append(el('small',flowError||flowData?'交信を取得不可':'確認中…'))
+      return card
+    }
+    const ages=g.messages.map(m=>m.at==null?NaN:g.at-date(m.at))
+    if(ages.some(age=>!Number.isFinite(age)||age<0)){
+      card.append(el('small','交信時刻を確認できません'))
+      return card
+    }
+    const bins=Array(12).fill(0)
+    for(const age of ages) if(age<86400000) bins[11-Math.floor(age/7200000)]++
+    const total=bins.reduce((a,b)=>a+b,0)
+    const plot=el('span','','activityPlot')
+    plot.setAttribute('aria-hidden','true')
+    for(const n of bins){
+      const bar=el('span','',n?'activityBar sent':'activityBar')
+      bar.style.height=(n?Math.min(21,4+4*Math.log2(n+1)):2)+'px'
+      plot.append(bar)
+    }
+    const last=ages.length?Math.min(...ages):null
+    const when=last===null?'交信なし':last<60000?'1分以内':last>=86400000?Math.floor(last/86400000)+'日前':duration(last)+'前'
+    const count=total+'通'+(total>=100?'以上':'')
+    card.append(plot,el('small',count+' · '+when))
+    card.title='棒1本は2時間。最新100通から集計。タップで交信地図へ'
+    return card
+  }))
+}
 function showFlow(){
   const groups=flowData?.groups||[]
+  showActivity(groups)
   const failed=(snapshot?.teams||[]).filter(team=>{
     const g=groups.find(g=>g.team===team)
     return !g||g.unread===null||!g.messages||!g.members
@@ -853,7 +904,7 @@ async function enterTeam(team,x=.5,y=.5){
   try{
     const cached=summaries.get(team)
     const data=cached&&Date.now()-cached.at<=15000?
-      {...cached,daemon:snapshot.validUntil>Date.now()?snapshot.daemon:null,validUntil:snapshot.validUntil,teams:snapshot.teams,teamLabels:snapshot.teamLabels}:
+      {...cached,daemon:snapshot.validUntil>Date.now()?snapshot.daemon:null,validUntil:snapshot.validUntil,teams:snapshot.teams,teamLabels:snapshot.teamLabels,activityTeams:snapshot.activityTeams}:
       await requestTeam(team)
     if(data.team!==team) throw Error()
     setView(false)
@@ -1151,8 +1202,9 @@ async function readCalls(){
     if(start!==revision) return
     const warnings=[]
     if(data.failed.length) warnings.push('取得失敗（前回分を保持） '+data.failed.map(teamLabel).join(', '))
-    if(data.missing.length) warnings.push('__RECIPIENT__ 未登録 '+data.missing.map(teamLabel).join(', '))
-    byId('callStatus').textContent=warnings.join(' ／ ')||'全チーム確認　'+clock.format(new Date())
+    const missing=data.missing.filter(t=>!snapshot.activityTeams?.includes(t))
+    if(missing.length) warnings.push('__RECIPIENT__ 未登録 '+missing.map(teamLabel).join(', '))
+    byId('callStatus').textContent=warnings.join(' ／ ')||'登録チーム確認　'+clock.format(new Date())
     callsCovered=snapshot.teams.some(team=>!data.failed.includes(team)&&!data.missing.includes(team))
     callsFailed=false
     callsLoaded=true

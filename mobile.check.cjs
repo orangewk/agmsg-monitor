@@ -124,6 +124,26 @@ test('mobile requests, undo, status failures and layout',async()=>{
  data['/flow'].groups[0].unread=null
  await p.evaluate(()=>loadSky())
  assert.match(await p.locator('#flowTitle').textContent(),/未読 —/)
+ data['/calls']={items:[],failed:[],missing:['quiet','busy']}
+ await p.evaluate(()=>{
+   snapshot.teams.push('quiet','busy')
+   snapshot.activityTeams=['quiet','busy']
+   const at=Date.now()
+   flowData={at,groups:[{team:'quiet',at,messages:[{at:at-90000000}],members:[],flags:[],unread:0},
+     {team:'busy',at,messages:Array.from({length:100},()=>({at:at-60000})),members:[],flags:[],unread:0}]}
+   flowError=false
+ })
+ await p.evaluate(()=>readCalls())
+ assert.equal(await p.locator('#activityTeams button').count(),2)
+ assert.match(await p.locator('#activityTeams').innerText(),/0通/)
+ assert.match(await p.locator('#activityTeams').innerText(),/100通以上/)
+ assert.equal(await p.locator('#activityTeams .activityBar').count(),24)
+ assert.doesNotMatch(await p.locator('#callStatus').textContent(),/未登録/)
+ assert(await p.evaluate(()=>document.documentElement.scrollWidth<=390))
+ await p.evaluate(()=>{flowData.groups[0].messages=null;showFlow()})
+ assert.match(await p.locator('#activityTeams').innerText(),/取得不可/)
+ await p.evaluate(()=>{flowError=true;showFlow()})
+ assert.doesNotMatch(await p.locator('#activityTeams').innerText(),/100通以上/)
  console.log('failure and request classification OK')
  console.log('mobile: explicit + inferred, PR links, timing, overflow, done/undo OK')
  }finally{await browser.close()}

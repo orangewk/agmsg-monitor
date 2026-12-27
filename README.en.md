@@ -81,6 +81,8 @@ Double-click the icon to open the dashboard. Right-click to refresh the status o
 
 ## Connect your phone
 
+To show selected teams on the dashboard, add `"activityTeams": ["orchard", "harbor"]` to `monitor.local.json` and restart. Each bar covers two hours, newest on the right. Tap a team to see its map. The 24-hour count uses the latest 100 messages, so older bars can be incomplete at 100+. The dashboard omits missing-recipient warnings for these teams and still shows retrieval failures and potential delays.
+
 By default only the PC can connect. To use Tailscale, save this example as `monitor.local.json`, replace both addresses with your devices’ Tailscale IPv4 addresses and restart the monitor.
 
 ```json
