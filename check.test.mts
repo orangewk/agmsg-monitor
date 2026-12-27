@@ -175,7 +175,7 @@ test('an ask shows only the subject its sender marked', t => {
   assert.equal(subjectOf('【相談】件名: orangewk/agmsg-monitor#42 の件'), 'orangewk/agmsg-monitor#42 の件')
   assert.equal(subjectOf('【判断】件名: ＡＰＩ①の確認'), 'ＡＰＩ①の確認') // left as written
   assert.equal(subjectOf('【判断】件名: ' + '㍿'.repeat(11)), '㍿'.repeat(11))
-  for (const plain of ['task-list の data 更新', 'Bearer 認証の確認', 'Bearer token の更新', 'data: 更新確認', 'file: 名前の変更', 'SK-II の件', 'v1.9.6/v1.9.5 の比較'])
+  for (const plain of ['task-list の data 更新', 'Bearer 認証の確認', 'Bearer token の更新', 'data: 更新確認', 'file: 名前の変更', 'mailto: の扱い', 'SK-II の件', 'v1.9.6/v1.9.5 の比較'])
     assert.equal(subjectOf('【判断】件名: ' + plain), plain)
   // Both sources carry it.
   const ask = {key:'k', team:'t', from:'a', at, body:'【判断】件名: 配備確認\nprivate'}
@@ -188,6 +188,7 @@ test('an ask shows only the subject its sender marked', t => {
   assert.equal(busCalls(dir, 'orange', Date.parse(at)).calls[0].subject, '配備確認')
   for (const text of [
     '\n【判断】件名: private', '【判断】件名: \u2028private', '【判断】件名: data:text/plain,hello', '【判断】件名: 利用者@例え.テスト',
+    '【判断】件名: file:C:/draft.txt', '【判断】件名: file:/tmp/x', '【判断】件名: mailto:?subject=internal', '【判断】件名: javascript:void(0)',
     '【判断】件名: Bearer abc123XYZ', '【判断】件名: sk-abc123',
     '【判断】private', '【判断】private 件名: x', '【判断】\n件名: private', '件名: private', '【報告】件名: private',
     '【判断】件名:', '【判断】件名: \nprivate', '【判断】件名: ' + 'あ'.repeat(41),

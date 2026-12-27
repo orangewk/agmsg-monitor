@@ -128,7 +128,7 @@ const tags = /^【(判断|承認|質問|相談|依頼|確認)】/
 const subjectLine = /^[ \t\u3000]*【(?:判断|承認|質問|相談|依頼|確認)】[ \t\u3000]*件名[ \t\u3000]*[:：]([^\r\n\u2028\u2029]*)/
 // Links, mail addresses, tokens (a known prefix, then 6 or more characters with a digit) and other runs of 32 or more. A subject with one is dropped whole, not trimmed.
 const unsafeSubject = new RegExp([
-  String.raw`:\/\/|\bdata:[a-z]*[\/;,]|\bfile:\/|\bwww\.|[a-z0-9-]\.[a-z]{2,}\/`,
+  String.raw`:\/\/|\bdata:[a-z]*[\/;,]|\bfile:(?:\/|[a-z]:)|\bmailto:[a-z0-9?]|\bjavascript:[a-z]|\bwww\.|[a-z0-9-]\.[a-z]{2,}\/`,
   String.raw`[^\s@]@[^\s@]+\.[^\s@]`,
   String.raw`\b(?:bearer\s+|gh[a-z]_|github_pat_|sk-|xox[a-z]-)(?=[\w.~+\/=-]*\d)[\w.~+\/=-]{6,}|[a-z0-9_+\/=.-]{32,}`,
   String.raw`[\p{Cc}\p{Cf}]`
