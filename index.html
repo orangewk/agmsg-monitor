@@ -581,7 +581,7 @@ function flagRow(f){
   const article=el('article','','flagRow')
   const label={unread:'未読 '+f.count+' 通',mutual:'双方に未読 · 相互待ちの可能性',reply:'返信待ちの可能性',repeat:'同じ内容を3回送信'}[f.kind]
   const minutes=Math.max(0,Math.floor((Date.now()-date(f.at))/60000))
-  const age=(f.kind==='unread'?'最古 ':'')+(minutes<60?minutes+'分前':Math.floor(minutes/60)+'時間'+minutes%60+'分前')
+  const age=(f.kind==='unread'?'最古 ':'')+(minutes<60?minutes+'分前':ageLabel(minutes*60000))
   const row=el('div','','row')
   row.append(el('b',label,'warn'),el('small',age,'push'))
   article.append(row,el('div',(f.sources?.join('、')||f.from)+(f.kind==='mutual'?' ↔ ':' → ')+f.to,'name'))
@@ -639,7 +639,7 @@ function showActivity(groups){
       plot.append(bar)
     }
     const last=ages.length?Math.min(...ages):null
-    const when=last===null?'交信なし':last<60000?'1分以内':last>=86400000?Math.floor(last/86400000)+'日前':duration(last)+'前'
+    const when=last===null?'交信なし':last<60000?'1分以内':ageLabel(last)
     const count=total+'通'+(total>=100?'以上':'')
     card.append(plot,el('small',count+' · '+when))
     card.title='棒1本は2時間。最新100通から集計。タップで交信地図へ'
@@ -1042,6 +1042,12 @@ let saving=false
 let revision=0
 function openCalls(){return calls.filter(item=>!item.done)}
 const decisionTag=/^\s*(?:【(判断|承認|質問|相談|依頼|確認)】|(?!【(?:完了|報告|異常)】)[\s\S]*[？?]\s*$)/
+function ageLabel(ms){
+  if(!Number.isFinite(ms)||ms<0) return '時刻不明'
+  const days=Math.floor(ms/86400000)
+  if(days) return days===1?'昨日':days+'日前'
+  return duration(ms)+'前'
+}
 function duration(ms){
   if(!Number.isFinite(ms)||ms<0) return '不明'
   if(ms<60000) return Math.floor(ms/1000)+'秒'
@@ -1087,14 +1093,14 @@ function showDecisions(){
   for(const item of inferred.sort((a,b)=>a.at-b.at)){
     const card=el('article','','item')
     const head=el('div','','row')
-    head.append(el('b','推定 · '+item.reason,'warn'),el('small',duration(now-item.at)+'前','push'))
+    head.append(el('b','推定 · '+item.reason,'warn'),el('small',ageLabel(now-item.at),'push'))
     card.append(workLink(item.seat,head,el('small',identity(item.seat))),pullLinks(item.refs))
     box.append(card)
   }
   const blockCard=b=>{
     const card=el('article','','item')
     card.append(workLink(b.seat,el('b',b.integrated?'統合を確認 · '+identity(b.seat):b.reason+' · '+identity(b.seat),b.integrated?'':'warn'),
-      el('small',b.integrated?timestamp(b.integrated)+'　ローカルの origin/dev':duration(now-b.at)+'前の報告'+(b.integrated===null?' · 統合履歴の取得失敗':''))),pullLinks(b.refs))
+      el('small',b.integrated?timestamp(b.integrated)+'　ローカルの origin/dev':ageLabel(now-b.at)+'の報告'+(b.integrated===null?' · 統合履歴の取得失敗':''))),pullLinks(b.refs))
     return card
   }
   byId('blocks').replaceChildren(...(blocked.length?[el('h3','保留・経過確認 '+blocked.length+' 件'),...blocked.sort((a,b)=>a.at-b.at).map(blockCard)]:[]))
@@ -1132,8 +1138,7 @@ let callsLoaded=false,callsFailed=false,callsCovered=false
 function callRow(item){
   const article=el('article','','item')
   const kind=item.body.match(/^【(異常|承認|判断|質問|相談|依頼|確認|完了)】/)?.[1]||'連絡'
-  const elapsed=duration(Date.now()-date(item.at))
-  const age=elapsed==='不明'?'時刻不明':elapsed+'前'
+  const age=ageLabel(Date.now()-date(item.at))
   article.append(workLink(chatFor(item.team,item.from),el('b',(decisionTag.test(item.body)?'依頼 · ':'')+kind+'　'+item.from,kind==='異常'?'urgent':''),
     el('small',teamLabel(item.team)+'　'+timestamp(item.at)+'　'+age),
     el('div',item.body.replace(/^【(異常|承認|判断|質問|相談|依頼|確認|完了)】/,'').trim()||kind,'message')))
