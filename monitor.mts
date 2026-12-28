@@ -8,8 +8,8 @@ import { readdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { codexFile, inspectInbox } from './empty-inbox.mts'
-import { unseenThreads,integration,mergeProgress,confirmedMerge } from './tracking.mts'
-import { callEvidence, uniqueEvidence, type Decisions } from './decisions.mts'
+import { deploymentIncludes,unseenThreads,integration,mergeProgress,confirmedMerge } from './tracking.mts'
+import { reconcileDeployment,callEvidence, uniqueEvidence, type Decisions } from './decisions.mts'
 import { findFlags } from './agmsg-monitor/flow.mts'
 
 const host = '127.0.0.1'
@@ -135,6 +135,8 @@ async function status() {
   for(const seat of seats){
     const decisions=seat.inboxScan?.decisions
     if(!decisions) continue
+    if(!seat.inboxScan?.partial)
+      await reconcileDeployment(decisions,(...args)=>deploymentIncludes(...args,settings.projects))
     decisions.blocks=await Promise.all(decisions.blocks.map(async b=>({...b,
       integrated:b.reason==='マージ保留'?await integration(b.refs,b.at,settings.projects):undefined})))
   }
