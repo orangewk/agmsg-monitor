@@ -195,7 +195,7 @@ summary:focus-visible,button:focus-visible{outline:2px solid #98eeda}
 <small>依頼の本文をタップすると、現在の担当者の会話が開きます。</small>
 <div id="actionList"></div>
 <div id="extraQuestions" hidden>
-<div class="row"><b>ほかの会話で見つけた質問</b><span class="qtag">PC限定</span><b class="push" id="qcount"></b></div>
+<div class="row"><b>ほかの会話で見つけた質問</b><span class="qtag">PCで判定</span><b class="push" id="qcount"></b></div>
 <small id="qstatus" role="status"></small>
 <div id="qrows"></div>
 </div>
@@ -1243,9 +1243,10 @@ async function readCalls(){
     byId('callStatus').textContent=callsLoaded?'取得失敗。前回分を表示しています。':'取得できません。'
   }finally{reading=false}
 }
+const questionView='__QUESTION_DISCOVERY__'
 let discoveringQuestions=false
 async function loadQuestions(){
-  if('__QUESTION_DISCOVERY__'!=='yes'||discoveringQuestions)return
+  if(!['pc','phone'].includes(questionView)||discoveringQuestions)return
   discoveringQuestions=true
   byId('extraQuestions').hidden=false
   const jump=byId('qjump')
@@ -1269,6 +1270,7 @@ async function loadQuestions(){
       }
       if(valid)info.append(el('code',row.id))
       node.append(info)
+      if(questionView==='phone')return node
       if(valid&&row.kind==='Codex'){
         const a=el('a','元の会話へ','qopen')
         a.href='codex://threads/'+row.id
@@ -1294,7 +1296,8 @@ async function loadQuestions(){
       status.className='warn'
       status.textContent+='　未確認あり（取得失敗 '+s.failed+'、一部読取 '+s.partial+'、読取上限 '+s.limited+'、Jev未判定 '+s.unavailable+'）'
     }
-    if(rows.some(row=>row.kind==='Claude'))list.append(el('small','Claudeは元のプロジェクトで再開コマンドを実行できます。'))
+    if(questionView==='phone'&&rows.length)list.append(el('small','返信や承認はPCで元の会話を確認してから行ってください。'))
+    else if(rows.some(row=>row.kind==='Claude'))list.append(el('small','Claudeは元のプロジェクトで再開コマンドを実行できます。'))
   }catch{
     status.className='warn'
     jump.textContent='ほかの会話の質問は未確認 ↓'

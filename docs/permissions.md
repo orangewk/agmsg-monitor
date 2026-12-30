@@ -5,13 +5,15 @@
 | 交信マップ | `messages:read` | agmsg 内の現在のチーム。外部通信なし | 直近500通までの本文、名簿、アプリ内の作業状態 | 絞り込みと表示言語のみ |
 | 全チーム | `network = *`。メッセージ権限なし | このPCの `http://127.0.0.1:19580/bridge/` | 接続後にチーム名、集計時刻、人数、直近の通数、未読数、詰まり・判断待ちの候補数、取得状況 | 一時接続と表示のみ。メッセージ送信、対応済みの変更、承認は不可 |
 | PCブラウザ | アドオン権限なし | `http://127.0.0.1:19580/` | 常駐版の詳細、宛先への連絡本文、会話リンク | 対応済みの記録と取消、接続コードの発行、接続解除 |
-| iPhoneブラウザ | アドオン権限なし | 設定したPCのTailscaleアドレス | 常駐版の詳細と会話リンク | 対応済みの記録と取消。接続コードの発行と利用は不可 |
+| iPhoneブラウザ | アドオン権限なし | 設定したPCのTailscaleアドレス | 常駐版の詳細と会話リンク、設定で許可した場合は質問候補 | 対応済みの記録と取消。接続コードの発行と利用は不可 |
 
-## PC限定の質問候補とJev
+## PCと登録済みiPhoneの質問候補
 
-[追加の質問判定](../verification/questions/README.md)は初期状態では無効です。有効にすると、PCブラウザでの初回表示と手動更新のたびに、モニターが登録外を含むCodex・Claude Codeの会話を調べます。一次判定で確定できない場合、モニターは発言の末尾と必要に応じて後続の最大4発言を各550文字まで `https://api.typesafe.ai/v1/systemone` に送ります。APIの利用料が発生する場合があります。
+[追加の質問判定](../verification/questions/README.md)は初期状態では無効です。有効にすると、PCブラウザの初回表示と手動更新時に、モニターが登録外を含むCodex・Claude Codeの会話を調べます。一次判定で確定できない場合、モニターは発言の末尾と必要に応じて後続の最大4発言を各550文字まで `https://api.typesafe.ai/v1/systemone` に送ります。APIの利用料が発生する場合があります。
 
-ツール出力を除き、URLや認証情報などは検出できた範囲で伏せます。本文に含まれる個人情報や秘密をすべて除ける保証はありません。外部送信できない会話を含むPCでは無効のままにしてください。PCの追加一覧には本文を載せません。iPhone、全チームの集計、AI向けの出力に追加候補を渡しません。
+ツール出力を除き、URLや認証情報などは検出できた範囲で伏せます。本文に含まれる個人情報や秘密をすべて除ける保証はありません。外部送信できない会話を含むPCでは無効のままにしてください。追加一覧には会話本文を載せません。全チームの集計とAI向けの出力にも追加候補を渡しません。
+
+別途 `phoneQuestionDiscovery` を有効にすると、登録済みiPhoneからも初回表示と手動更新時にPCへ同じ調査を依頼できます。PCはTailscaleの接続元IPが設定の `phone` と一致することを確認し、プロジェクト名、会話ID、サービス名、質問の時刻・種類・判定結果と集計を返します。Jevの呼び出しと鍵の管理はPCが行います。
 
 ## 全チームの接続先
 
@@ -31,4 +33,4 @@ If the approval response is lost, compatible panes retry the same claim up to tw
 
 The server cannot identify the requesting app. Only approve a request you started in the pane if both six-digit numbers match. Windows approval expires after two minutes. Only the PC dashboard can issue or revoke a fallback code. Use it once within two minutes. The pane keeps the session in memory for up to eight hours. Disconnect clears the view. Revoke on the PC to invalidate the session. Issuing another code or restarting the server also invalidates it. The iPhone dashboard can mark work handled but cannot pair. Requests exclude conversation-only estimates.
 
-Optional PC question discovery is off by default. When enabled, loading or manually refreshing the PC dashboard can send excerpts from local Codex and Claude Code chats, including unregistered sessions, to the Typesafe Jev API. Each request includes up to 550 characters per message, with up to four later messages for context. Redaction is incomplete. Leave it off if any chat must stay local. These results are excluded from the phone, the summary bridge and the agent view.
+Optional PC question discovery is off by default. When enabled, loading or manually refreshing the PC dashboard can send excerpts from local Codex and Claude Code chats, including unregistered sessions, to the Typesafe Jev API. Each request includes up to 550 characters per message, with up to four later messages for context. Redaction is incomplete. Leave it off if any chat must stay local. With phoneQuestionDiscovery also enabled, the registered Tailscale phone can request the same scan on the PC and view metadata including project names and session IDs. Conversation text and API credentials stay out of the results. The summary bridge and agent view receive no extra results.

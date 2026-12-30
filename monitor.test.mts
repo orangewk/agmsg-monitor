@@ -83,7 +83,7 @@ test('snapshot ages independently of feed and distinguishes a missing daemon',as
   })
   const local={...headers,origin:'http://127.0.0.1:19580'}
   assert.equal((await request('/questions','POST',local)).status,403)
-  assert.ok((await get('/')).body.includes("'no'!=='yes'"))
+  assert.ok((await get('/')).body.includes("questionView='off'"))
   const {value:{code}}=await request('/bridge/code','POST',{...headers,origin:'http://127.0.0.1:19580','sec-fetch-site':'same-origin'})
   const auth=key=>({origin:'null','sec-fetch-site':'cross-site',authorization:'Bearer '+key})
   const {value:{token}}=await request('/bridge/pair','POST',auth(code))
@@ -106,14 +106,14 @@ test('snapshot ages independently of feed and distinguishes a missing daemon',as
   assert.deepEqual(other.messages,[])
 })
 
-test('only a same-origin loopback POST can start an enabled scan',async t=>{
+test('only loopback and the opted-in phone can share an enabled same-origin scan',async t=>{
   const read=fs.readFileSync
   const config=(p:unknown)=>String(p).endsWith('/monitor.local.json')
   const tail='100.100.10.1',phone='100.100.10.2',pc='127.0.0.1'
-  let handler:any,scans=0
+  let handler:any,scans=0,questionDiscovery=true,phoneQuestionDiscovery:boolean|undefined
   t.mock.method(fs,'existsSync',config)
   t.mock.method(fs,'readFileSync',(p,...args)=>config(p)
-    ?JSON.stringify({questionDiscovery:true,tailHost:tail,phone}):read(p,...args))
+    ?JSON.stringify({questionDiscovery,phoneQuestionDiscovery,tailHost:tail,phone}):read(p,...args))
   t.mock.method(http.Server.prototype,'listen',function(this:http.Server){
     handler=this.listeners('request')[0]
     return this
@@ -132,19 +132,43 @@ test('only a same-origin loopback POST can start an enabled scan',async t=>{
     await handler(req,res)
     return res
   }
-  assert.match((await send(pc,pc,'GET','/')).body,/'yes'!=='yes'/)
-  assert.match((await send(tail,phone,'GET','/')).body,/'no'!=='yes'/)
-  const denied:Parameters<typeof send>[]=[[tail,phone],[tail,tail],[pc,pc,'GET'],[pc,pc,'POST','/questions',{origin:'null'}],
+  const mode=async(local:string,remote:string)=>(await send(local,remote,'GET','/')).body.match(/questionView='(\w+)'/)?.[1]
+  assert.equal(await mode(pc,pc),'pc')
+  assert.equal(await mode(tail,phone),'off')
+  assert.equal((await send(tail,phone)).status,403)
+  phoneQuestionDiscovery=true
+  questionDiscovery=false
+  await import(new URL('./monitor.mts?questions-off',import.meta.url).href)
+  assert.equal(await mode(tail,phone),'off')
+  assert.equal((await send(tail,phone)).status,403)
+  questionDiscovery=true
+  await import(new URL('./monitor.mts?questions-phone',import.meta.url).href)
+  assert.equal(await mode(pc,pc),'pc')
+  assert.equal(await mode(tail,phone),'phone')
+  assert.equal(await mode(tail,tail),'off')
+  const unknown='100.100.10.3'
+  const denied:Parameters<typeof send>[]=[
+    [tail,unknown],[tail,tail],[pc,phone],[tail,pc],[pc,pc,'GET'],[tail,phone,'GET'],
+    [tail,unknown,'POST','/questions',{'x-forwarded-for':phone}],
+    [tail,phone,'POST','/questions',{origin:'http://'+pc+':19580'}],
+    [tail,phone,'POST','/questions',{origin:undefined}],
+    [tail,phone,'POST','/questions',{'sec-fetch-site':'cross-site'}],
+    [tail,phone,'POST','/questions',{host:pc+':19580'}],
+    [pc,pc,'POST','/questions',{origin:'null'}],
     [pc,pc,'POST','/questions',{'sec-fetch-site':'cross-site'}],[pc,pc,'POST','/questions',{host:'bad'}]]
   for(const args of denied){
     assert.equal((await send(...args)).status,403)
   }
   assert.equal((await send(pc,pc,'POST','/questions',{'x-monitor':undefined})).status,404)
+  assert.equal((await send(tail,phone,'POST','/questions',{'x-monitor':undefined})).status,404)
   const before=scans
-  const [a,b]=await Promise.all([send(),send()])
+  const [a,b]=await Promise.all([send(),send(tail,phone)])
+  assert.equal(b.status,200)
   assert.equal(a.status,200)
   assert.equal(a.body,b.body)
   assert.equal(scans-before,1)
   assert.deepEqual(JSON.parse(a.body).rows,[])
   assert.equal(JSON.parse(a.body).stats.failed,2)
+  assert.equal((await send(tail,phone,'POST','/questions',{'sec-fetch-site':undefined})).status,200)
+  assert.equal(scans-before,2)
 })

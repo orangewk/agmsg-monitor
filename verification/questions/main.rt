@@ -1,13 +1,30 @@
 #![total]
 
-// One source turn, checked on each manual snapshot. Only the local PC may scan.
-fn allow(local: bool, trusted: bool, direct: bool) -> bool
-    ensures { result ≡ true → local ≡ true }
+// pc means both socket ends are loopback; tail means the configured listener;
+// paired means the exact configured remote phone IP. trusted includes Host,
+// Fetch site, origin, monitor header, POST and the non-bridge endpoint.
+fn device(enabled: bool, pc: bool, tail: bool, paired: bool, opt: bool) -> bool
+    ensures { result ≡ true → enabled ≡ true }
+    ensures { result ≡ true → pc ≡ false → tail ≡ true }
+    ensures { result ≡ true → pc ≡ false → paired ≡ true }
+    ensures { result ≡ true → pc ≡ false → opt ≡ true }
+    ensures { enabled ≡ true → pc ≡ true → result ≡ true }
+    ensures { enabled ≡ true → tail ≡ true → paired ≡ true → opt ≡ true → result ≡ true }
+{
+    enabled && (pc || (tail && paired && opt))
+}
+
+fn allow(enabled: bool, pc: bool, tail: bool, paired: bool, opt: bool, trusted: bool, direct: bool) -> bool
+    ensures { result ≡ true → enabled ≡ true }
+    ensures { result ≡ true → pc ≡ false → paired ≡ true }
+    ensures { result ≡ true → pc ≡ false → opt ≡ true }
+    ensures { result ≡ true → pc ≡ false → tail ≡ true }
     ensures { result ≡ true → trusted ≡ true }
     ensures { result ≡ true → direct ≡ true }
-    ensures { local ≡ true → trusted ≡ true → direct ≡ true → result ≡ true }
+    ensures { enabled ≡ true → pc ≡ true → trusted ≡ true → direct ≡ true → result ≡ true }
+    ensures { enabled ≡ true → tail ≡ true → paired ≡ true → opt ≡ true → trusted ≡ true → direct ≡ true → result ≡ true }
 {
-    local && trusted && direct
+    device(enabled, pc, tail, paired, opt) && trusted && direct
 }
 
 // A cache hit means same question AND same subsequent events.
@@ -23,14 +40,14 @@ fn consult(allowed: bool, matched: bool, ambiguous: bool, cached: bool) -> bool
 
 // A supplementary row never changes the original status or represents consent.
 // Candidate = rule or model or unsure. Already visible and replay refer to the same event only.
-fn extra(local: bool, candidate: bool, visible: bool, replay: bool, resolved: bool) -> bool
-    ensures { result ≡ true → local ≡ true }
+fn extra(allowed: bool, candidate: bool, visible: bool, replay: bool, resolved: bool) -> bool
+    ensures { result ≡ true → allowed ≡ true }
     ensures { visible ≡ true → result ≡ false }
     ensures { replay ≡ true → result ≡ false }
     ensures { resolved ≡ true → result ≡ false }
-    ensures { local ≡ true → candidate ≡ true → visible ≡ false → replay ≡ false → resolved ≡ false → result ≡ true }
+    ensures { allowed ≡ true → candidate ≡ true → visible ≡ false → replay ≡ false → resolved ≡ false → result ≡ true }
 {
-    local && candidate && !visible && !replay && !resolved
+    allowed && candidate && !visible && !replay && !resolved
 }
 
 fn complete(enumerated: bool, read_ok: bool, model_ok: bool) -> bool

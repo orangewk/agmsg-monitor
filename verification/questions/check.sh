@@ -17,7 +17,11 @@ check() {
   fi
 }
 check baseline ''
-check phone 's/local && trusted/trusted/'
+check unknown 's/paired && opt/opt/'
+check consent 's/paired && opt/paired/'
+check listener 's/tail && paired/paired/'
+check denyphone 's/pc || (tail && paired && opt)/pc/'
+check origin 's/ && trusted && direct/ \&\& direct/'
 check retry 's/!cached && //'
 check duplicate 's/!visible && //'
 check partial 's/ && model_ok$//'

@@ -1,9 +1,11 @@
 // Optional: run from the repository root with Playwright and Chrome available.
-// node mobile.check.cjs
-const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=require('fs')
+// node questions.check.cjs (set QUESTION_WEBKIT=1 for the phone view in WebKit)
+const {chromium,webkit}=require('playwright'),assert=require('node:assert/strict'),fs=require('fs')
 const test=require('node:test')
-for(const width of [1280,390])test('PC追加質問 '+width,async()=>{
- const browser=await chromium.launch({channel:'chrome'})
+for(const [view,width] of [['pc',1280],['pc',390],['phone',390]])test(view+' 追加質問 '+width,async()=>{
+ const phone=view==='phone'
+ const browser=phone&&process.env.QUESTION_WEBKIT==='1'?await webkit.launch():await chromium.launch({channel:'chrome'})
+ const origin=phone?'http://100.100.10.1:19580':'http://127.0.0.1:19580'
  try{
  const p=await browser.newPage({viewport:{width,height:844},isMobile:width===390,hasTouch:width===390})
  const errors=[]
@@ -25,30 +27,40 @@ for(const width of [1280,390])test('PC追加質問 '+width,async()=>{
    if(path==='/questions'){
      calls++
      assert.equal(req.method(),'POST')
+     assert.equal(req.headers().origin,origin)
      assert.equal(req.headers()['x-monitor'],'1')
      return fail?r.fulfill({status:503}):r.fulfill({json:extra})
    }
-   if(path==='/')return r.fulfill({contentType:'text/html; charset=utf-8',body:fs.readFileSync('index.html','utf8').replaceAll('__RECIPIENT__','operator').replace('__QUESTION_DISCOVERY__',enabled?'yes':'no')})
+   if(path==='/')return r.fulfill({contentType:'text/html; charset=utf-8',body:fs.readFileSync('index.html','utf8').replaceAll('__RECIPIENT__','operator').replace('__QUESTION_DISCOVERY__',enabled?view:'off')})
    return data[path]?r.fulfill({json:data[path]}):r.abort()
  })
  p.setDefaultTimeout(4500)
- await p.goto('http://127.0.0.1:19580/')
- await p.locator('#extraQuestions .qopen').waitFor()
+ await p.goto(origin+'/')
+ await p.locator('#qrows .qitem').first().waitFor()
+ await p.locator('#qjump').click()
+ assert.equal(new URL(p.url()).hash,'#extraQuestions')
  assert.equal(calls,1)
  assert.match(await p.locator('#qjump').innerText(),/2 会話/)
  assert.equal(await p.locator('#qjump').getAttribute('href'),'#extraQuestions')
  assert.equal(await p.locator('#qrows .qitem').count(),2)
- assert.equal(await p.locator('#qrows a').count(),1)
- assert.equal(await p.locator('#qrows a').getAttribute('href'),'codex://threads/'+extra.rows[1].id)
+ assert.equal(await p.locator('#qrows a').count(),phone?0:1)
+ if(!phone)assert.equal(await p.locator('#qrows a').getAttribute('href'),'codex://threads/'+extra.rows[1].id)
+ else{
+   assert.equal(await p.locator('#qrows button').count(),0)
+   assert.match(await p.locator('#qrows').innerText(),/PCで元の会話/)
+ }
+ assert.equal(await p.locator('#extraQuestions .qtag').innerText(),'PCで判定')
  assert.match(await p.locator('#qrows').innerText(),/要確認/)
  assert.equal(await p.locator('#qrows .qitem').first().locator('code').innerText(),id)
  const legacy=await p.locator('#actionList').innerText()
  assert.match(legacy,/PR 25/)
  assert.ok(await p.locator('#extraQuestions').evaluate(n=>n.scrollWidth<=n.clientWidth&&n.getBoundingClientRect().right<=innerWidth))
  await p.evaluate(()=>{Object.defineProperty(navigator,'clipboard',{value:{writeText:async t=>window.copied=t}})})
- if(process.env.QUESTION_SHOTS)await p.locator('#actions').screenshot({path:process.env.QUESTION_SHOTS+'/questions-'+width+'.png'})
- await p.locator('#qrows button').click()
- assert.equal(await p.evaluate(()=>window.copied),'claude --resume '+id)
+ if(process.env.QUESTION_SHOTS)await p.locator('#actions').screenshot({path:process.env.QUESTION_SHOTS+'/questions-'+(phone?'phone-':'')+width+'.png'})
+ if(!phone){
+   await p.locator('#qrows button').click()
+   assert.equal(await p.evaluate(()=>window.copied),'claude --resume '+id)
+ }
  await p.evaluate(()=>refresh())
  assert.equal(calls,1)
  extra.stats.unavailable=1

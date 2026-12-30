@@ -404,9 +404,13 @@ const handle: RequestListener = async (req, res) => {
     res.writeHead(403).end()
     return
   }
-  const localQuestions=settings.questionDiscovery===true && local===host && remote===host
+  // Sharing the dashboard does not by itself opt other installations into sharing questions.
+  const pc=local===host && remote===host
+  const registeredPhone=!!phone && local===tailHost && remote===phone
+  const questionsEnabled=settings.questionDiscovery===true &&
+    (pc || (registeredPhone && settings.phoneQuestionDiscovery===true))
   if (req.url === '/' && req.method === 'GET') {
-    res.writeHead(200, {'Content-Type': 'text/html; charset=utf-8'}).end(page.replace('__QUESTION_DISCOVERY__',localQuestions?'yes':'no'))
+    res.writeHead(200, {'Content-Type': 'text/html; charset=utf-8'}).end(page.replace('__QUESTION_DISCOVERY__',questionsEnabled?(pc?'pc':'phone'):'off'))
     return
   }
   if (req.headers['x-monitor'] !== '1') {
@@ -416,7 +420,7 @@ const handle: RequestListener = async (req, res) => {
   const lastVisit = Date.now()
   try {
     if(req.url==='/questions'){
-      if(!localQuestions||req.method!=='POST'||req.headers.origin!=='http://'+req.headers.host){
+      if(!questionsEnabled||req.method!=='POST'||req.headers.origin!=='http://'+req.headers.host){
         res.writeHead(403).end()
         return
       }
