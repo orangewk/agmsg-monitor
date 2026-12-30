@@ -43,9 +43,10 @@ test('snapshot ages independently of feed and distinguishes a missing daemon',as
   if(!server!.listening) await once(server!,'listening')
   const addr=server!.address()
   assert.ok(addr&&typeof addr==='object')
+  const port=addr.port
   function get(path:string,headers={}):Promise<{status:number,body:string}>{
     return new Promise((resolve,reject)=>{
-      http.get({host:'127.0.0.1',port:addr.port,path,headers:{host:'127.0.0.1:19580',...headers}},res=>{
+      http.get({host:'127.0.0.1',port,path,headers:{host:'127.0.0.1:19580',...headers}},res=>{
         let body=''
         res.on('data',chunk=>body+=chunk)
         res.on('end',()=>resolve({status:res.statusCode!,body}))
@@ -71,8 +72,8 @@ test('snapshot ages independently of feed and distinguishes a missing daemon',as
     return r.status
   }
   assert.equal(await post('/bridge/code',headers),403)
-  const request=(path,method,h)=>new Promise((resolve,reject)=>{
-    const req=http.request({host:'127.0.0.1',port:addr.port,path,method,headers:{host:'127.0.0.1:19580',...h}},res=>{
+  const request=(path,method,h)=>new Promise<{status:number,value:any}>((resolve,reject)=>{
+    const req=http.request({host:'127.0.0.1',port,path,method,headers:{host:'127.0.0.1:19580',...h}},res=>{
       let text=''
       res.on('data',chunk=>text+=chunk)
       res.on('end',()=>resolve({status:res.statusCode,value:text?JSON.parse(text):null}))
@@ -80,6 +81,9 @@ test('snapshot ages independently of feed and distinguishes a missing daemon',as
     req.on('error',reject)
     req.end()
   })
+  const local={...headers,origin:'http://127.0.0.1:19580'}
+  assert.equal((await request('/questions','POST',local)).status,403)
+  assert.ok((await get('/')).body.includes("'no'!=='yes'"))
   const {value:{code}}=await request('/bridge/code','POST',{...headers,origin:'http://127.0.0.1:19580','sec-fetch-site':'same-origin'})
   const auth=key=>({origin:'null','sec-fetch-site':'cross-site',authorization:'Bearer '+key})
   const {value:{token}}=await request('/bridge/pair','POST',auth(code))
@@ -89,7 +93,7 @@ test('snapshot ages independently of feed and distinguishes a missing daemon',as
     {team:'demo',members:7,messages:0,unread:7,flags:7,requests:'missing'},
     {team:'other',members:5,messages:0,unread:null,flags:null,requests:'missing'}
   ])
-  for(const path of ['/flow','/calls','/snapshot?team=demo']){
+  for(const path of ['/flow','/calls','/questions','/snapshot?team=demo']){
     assert.equal((await request(path,'GET',{...auth(token),...headers})).status,403)
   }
   const detail=JSON.parse((await get('/snapshot?unread&team=demo',headers)).body)
@@ -100,4 +104,47 @@ test('snapshot ages independently of feed and distinguishes a missing daemon',as
   assert.equal(other.team,'other')
   assert.equal(other.daemon,null)
   assert.deepEqual(other.messages,[])
+})
+
+test('only a same-origin loopback POST can start an enabled scan',async t=>{
+  const read=fs.readFileSync
+  const config=(p:unknown)=>String(p).endsWith('/monitor.local.json')
+  const tail='100.100.10.1',phone='100.100.10.2',pc='127.0.0.1'
+  let handler:any,scans=0
+  t.mock.method(fs,'existsSync',config)
+  t.mock.method(fs,'readFileSync',(p,...args)=>config(p)
+    ?JSON.stringify({questionDiscovery:true,tailHost:tail,phone}):read(p,...args))
+  t.mock.method(http.Server.prototype,'listen',function(this:http.Server){
+    handler=this.listeners('request')[0]
+    return this
+  })
+  // No local conversations or real listeners in this test.
+  const os=(await import('node:os')).default
+  t.mock.method(os,'homedir',()=>{scans++;return 'invalid\0home'})
+  syncBuiltinESMExports()
+  t.after(()=>{t.mock.restoreAll();syncBuiltinESMExports()})
+  await import(new URL('./monitor.mts?questions',import.meta.url).href)
+  async function send(local=pc,remote=pc,method='POST',path='/questions',overrides={}){
+    const host=local+':19580'
+    const req={socket:{localAddress:local,remoteAddress:remote},method,url:path,
+      headers:{host,origin:'http://'+host,'x-monitor':'1','sec-fetch-site':'same-origin',...overrides}}
+    const res={status:0,body:'',setHeader(){},writeHead(code:number){this.status=code;return this},end(value=''){this.body=value}}
+    await handler(req,res)
+    return res
+  }
+  assert.match((await send(pc,pc,'GET','/')).body,/'yes'!=='yes'/)
+  assert.match((await send(tail,phone,'GET','/')).body,/'no'!=='yes'/)
+  const denied:Parameters<typeof send>[]=[[tail,phone],[tail,tail],[pc,pc,'GET'],[pc,pc,'POST','/questions',{origin:'null'}],
+    [pc,pc,'POST','/questions',{'sec-fetch-site':'cross-site'}],[pc,pc,'POST','/questions',{host:'bad'}]]
+  for(const args of denied){
+    assert.equal((await send(...args)).status,403)
+  }
+  assert.equal((await send(pc,pc,'POST','/questions',{'x-monitor':undefined})).status,404)
+  const before=scans
+  const [a,b]=await Promise.all([send(),send()])
+  assert.equal(a.status,200)
+  assert.equal(a.body,b.body)
+  assert.equal(scans-before,1)
+  assert.deepEqual(JSON.parse(a.body).rows,[])
+  assert.equal(JSON.parse(a.body).stats.failed,2)
 })

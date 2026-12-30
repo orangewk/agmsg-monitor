@@ -9,8 +9,11 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { codexFile, inspectInbox } from './empty-inbox.mts'
 import { deploymentIncludes,unseenThreads,integration,mergeProgress,confirmedMerge } from './tracking.mts'
-import { reconcileDeployment,callEvidence, uniqueEvidence, type Decisions } from './decisions.mts'
+import { reconcileDeployment,callEvidence, uniqueEvidence, type recentDecisions } from './decisions.mts'
 import { findFlags } from './agmsg-monitor/flow.mts'
+
+import { discover, sameRequest, type ScanCache } from './questions.mts'
+import { cachedJudge, jev } from './question-jev.mts'
 
 const host = '127.0.0.1'
 const configFile = new URL('./monitor.local.json', import.meta.url)
@@ -79,7 +82,40 @@ async function claudeLinks() {
   return links
 }
 
-let latestSeats:{checkedAt:number,seats:{team:string,name:string,inboxScan?:{decisions:Decisions}|null}[]}|undefined
+// Keep local transcript identities off the ordinary snapshot and bridge.
+const transcriptIds=new WeakMap<object,string>()
+const usage={calls:0,tokens:0,hits:0,failures:0}
+const judge=cachedJudge(jev(process.env.TYPESAFE_API_KEY??'',usage),usage)
+const questionCache:ScanCache=new Map()
+let discovering:ReturnType<typeof discover>|undefined
+function scanQuestions(now:number){
+  if(discovering)return discovering
+  const visible=new Map<string,Set<number>>()
+  const direct=new Map<string,{at:number,body:string}[]>()
+  for(const seat of latestSeats?.seats??[]){
+    const id=transcriptIds.get(seat)
+    if(!id)continue
+    const times=visible.get(id)??new Set<number>()
+    const d=seat.inboxScan?.decisions
+    if(d?.pending)times.add(d.pending.at)
+    if(d?.responding)times.add(d.responding.at)
+    if(d?.last)times.add(d.last.at)
+    visible.set(id,times)
+    const calls=direct.get(id)??[]
+    for(const item of history.get(seat.team)?.values()??[]){
+      const at=Date.parse(item.at)
+      if(item.from===seat.name&&at>=now-86400000)calls.push({at,body:item.body})
+    }
+    direct.set(id,calls)
+  }
+  discovering=discover({now,judge,cache:questionCache,
+    revision:s=>createHash('sha256').update(JSON.stringify([[...(visible.get(s.id)??[])],direct.get(s.id)])).digest('hex'),
+    shown:(s,t)=>visible.get(s.id)?.has(t.at)||
+      !!direct.get(s.id)?.some(c=>sameRequest(t,c))}).finally(()=>{discovering=undefined})
+  return discovering
+}
+
+let latestSeats:{checkedAt:number,seats:{team:string,name:string,inboxScan?:{decisions:ReturnType<typeof recentDecisions>}|null}[]}|undefined
 function evidenceFor(call:Call){
   if(!latestSeats||Date.now()-latestSeats.checkedAt>30000) return
   const matches=latestSeats.seats.filter(s=>s.team===call.team&&s.name===call.from&&s.inboxScan)
@@ -130,6 +166,8 @@ async function status() {
       const inboxGuard=Number.isSafeInteger(guard?.count)
         ? {count:guard.count, last:guard.last, holding:guard.holding===true} : undefined
       seats.push({ ...dest, label, state: seat.state, reason: seat.reason, chat, routeIssue, inboxScan, inboxGuard })
+      const id=key==='codex_seats'?chat?.slice('codex://threads/'.length):file?.match(/([\da-f-]{36})\.jsonl$/i)?.[1]
+      if(id)transcriptIds.set(seats[seats.length-1],id)
     }
   }
   for(const seat of seats){
@@ -366,8 +404,9 @@ const handle: RequestListener = async (req, res) => {
     res.writeHead(403).end()
     return
   }
+  const localQuestions=settings.questionDiscovery===true && local===host && remote===host
   if (req.url === '/' && req.method === 'GET') {
-    res.writeHead(200, {'Content-Type': 'text/html; charset=utf-8'}).end(page)
+    res.writeHead(200, {'Content-Type': 'text/html; charset=utf-8'}).end(page.replace('__QUESTION_DISCOVERY__',localQuestions?'yes':'no'))
     return
   }
   if (req.headers['x-monitor'] !== '1') {
@@ -376,6 +415,15 @@ const handle: RequestListener = async (req, res) => {
   }
   const lastVisit = Date.now()
   try {
+    if(req.url==='/questions'){
+      if(!localQuestions||req.method!=='POST'||req.headers.origin!=='http://'+req.headers.host){
+        res.writeHead(403).end()
+        return
+      }
+      const result=await scanQuestions(lastVisit)
+      res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(result))
+      return
+    }
     const action = req.url?.match(/^\/calls\/([a-f0-9]{64})\/(done|undo)$/)
     if (action && req.method === 'POST' && req.headers.origin === 'http://' + req.headers.host) {
       res.writeHead(markCall(action[1],action[2] === 'done') ? 204 : 404).end()

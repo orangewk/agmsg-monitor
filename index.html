@@ -160,6 +160,14 @@ summary:focus-visible,button:focus-visible{outline:2px solid #98eeda}
 .workLink[aria-disabled] .jump{font-size:0}
 .workLink[aria-disabled] .jump::after{content:'会話の接続先を更新 ↻';font-size:14px}
 #history .chatLink{min-width:0;white-space:normal;padding:0 3px;margin:0;font-size:13px}
+#qjump:not([hidden]){display:inline-block;color:#add8ff;padding:8px 0;text-underline-offset:4px}
+#extraQuestions{scroll-margin-top:12px;margin:12px 0;padding:12px 14px;border:1px solid #35516a;border-radius:10px;background:#111f30;overflow-wrap:anywhere}
+#extraQuestions[hidden]{display:none}
+#extraQuestions .qtag{font-size:12px;color:#adcefa;background:#233e5b;padding:2px 7px;border-radius:5px}
+#extraQuestions .qitem{display:flex;flex-wrap:wrap;gap:8px;align-items:center;border-top:1px solid #2e485e;margin-top:10px;padding-top:10px}
+#extraQuestions .qinfo{flex:1 1 260px;min-width:0}
+#extraQuestions .qopen{display:inline-block;color:#a4dcff;border:1px solid #497191;border-radius:8px;text-decoration:none;padding:10px 13px}
+#extraQuestions code{user-select:all;font-size:12px;color:#b8c9df}
 </style>
 <main>
 <header><strong><span>↗</span> agmsg</strong><small>配信モニター</small>
@@ -176,6 +184,7 @@ summary:focus-visible,button:focus-visible{outline:2px solid #98eeda}
 <button data-panel="auto">自動集約<b id="batches">…</b></button>
 </div>
 <small id="atAGlance"></small>
+<a href="#extraQuestions" id="qjump" hidden></a>
 <div id="activity" hidden>
 <small>チームの交信　直近24時間・右が最新</small>
 <div id="activityTeams"></div>
@@ -185,6 +194,11 @@ summary:focus-visible,button:focus-visible{outline:2px solid #98eeda}
 <div class="row"><h2>あなたが動かせる仕事</h2><small class="push" id="actionCount">確認中</small></div>
 <small>依頼の本文をタップすると、現在の担当者の会話が開きます。</small>
 <div id="actionList"></div>
+<div id="extraQuestions" hidden>
+<div class="row"><b>ほかの会話で見つけた質問</b><span class="qtag">PC限定</span><b class="push" id="qcount"></b></div>
+<small id="qstatus" role="status"></small>
+<div id="qrows"></div>
+</div>
 <small id="actionStatus"></small>
 <div id="blocks"></div>
 <details id="progress" hidden><summary id="progressTitle"></summary>
@@ -1229,7 +1243,65 @@ async function readCalls(){
     byId('callStatus').textContent=callsLoaded?'取得失敗。前回分を表示しています。':'取得できません。'
   }finally{reading=false}
 }
-async function refresh(){
+let discoveringQuestions=false
+async function loadQuestions(){
+  if('__QUESTION_DISCOVERY__'!=='yes'||discoveringQuestions)return
+  discoveringQuestions=true
+  byId('extraQuestions').hidden=false
+  const jump=byId('qjump')
+  jump.hidden=false
+  jump.textContent='ほかの会話の質問を確認中…'
+  const status=byId('qstatus'),count=byId('qcount'),list=byId('qrows')
+  count.textContent=list.childElementCount?'前回の結果':''
+  status.className=''
+  status.textContent='過去24時間の会話を確認中…　一次判定で分からないものはJevで判定します。'
+  try{
+    const r=await fetch('/questions',{method:'POST',headers:{'X-Monitor':'1'}})
+    if(!r.ok)throw Error()
+    const {at,stats:s,rows}=await r.json()
+    const items=rows.map(row=>{
+      const node=el('div','','qitem'),info=el('div','','qinfo')
+      const valid=/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(row.id)
+      info.append(el('b',row.project||'プロジェクト不明'),el('span','　'+row.kind))
+      for(const q of row.questions){
+        const label=q.uncertain?'要確認':q.blocking?'返答待ちの可能性':'質問候補'
+        info.append(el('small',timestamp(q.at).replace('\n',' ')+'　'+q.reason+' · '+(q.via==='jev'?'Jev':'一次判定')+' · '+label,q.uncertain?'warn':''))
+      }
+      if(valid)info.append(el('code',row.id))
+      node.append(info)
+      if(valid&&row.kind==='Codex'){
+        const a=el('a','元の会話へ','qopen')
+        a.href='codex://threads/'+row.id
+        node.append(a)
+      }else if(valid&&row.kind==='Claude'){
+        const copy=el('button','再開コマンドをコピー')
+        copy.onclick=async()=>{
+          const cmd='claude --resume '+row.id
+          try{await navigator.clipboard.writeText(cmd);copy.textContent='コピー済み'}
+          catch{copy.replaceWith(el('code',cmd))}
+        }
+        node.append(copy)
+      }
+      return node
+    })
+    list.replaceChildren(...items)
+    const incomplete=s.failed+s.partial+s.limited+s.unavailable
+    count.textContent='追加候補 '+rows.length+' 会話'
+    jump.textContent='ほかの会話の質問候補　'+rows.length+' 会話'+(incomplete?'（一部未確認）':'')+' ↓'
+    status.textContent=timestamp(at).replace('\n',' ')+' 時点 · 過去24時間 · 対象 '+s.total+' ／ 対話あり '+s.read+' ／ 対話未確認 '+s.skipped+' · 手動更新'
+    status.textContent+='。直近2回のやり取りと、それ以前の一次判定候補を確認。'
+    if(incomplete){
+      status.className='warn'
+      status.textContent+='　未確認あり（取得失敗 '+s.failed+'、一部読取 '+s.partial+'、読取上限 '+s.limited+'、Jev未判定 '+s.unavailable+'）'
+    }
+    if(rows.some(row=>row.kind==='Claude'))list.append(el('small','Claudeは元のプロジェクトで再開コマンドを実行できます。'))
+  }catch{
+    status.className='warn'
+    jump.textContent='ほかの会話の質問は未確認 ↓'
+    status.textContent='追加の質問は取得できませんでした。上部の「更新」で再確認できます。'
+  }finally{discoveringQuestions=false}
+}
+async function refresh(extra=false){
   if(byId('refresh').disabled||switching) return
   byId('refresh').disabled=byId('team').disabled=true
   byId('refresh').textContent='取得中…'
@@ -1237,9 +1309,11 @@ async function refresh(){
     const before=snapshot
     const data=await requestTeam(byId('team').value||snapshot?.team||'')
     if(before===snapshot&&!switching) render(data)
-    readCalls()
+    const calls=readCalls()
+    if(extra)calls.then(loadQuestions)
     if(snapshot) loadSky()
   }catch{
+    if(extra)loadQuestions()
     invalidateRoutes()
     if(snapshot) byId('team').value=snapshot.team
     byId('state').textContent='更新できません'
@@ -1254,10 +1328,10 @@ async function refresh(){
   }
 }
 byId('team').onchange=()=>byId('team').value?enterTeam(byId('team').value):byId('wideTab').click()
-byId('refresh').onclick=refresh
+byId('refresh').onclick=()=>refresh(true)
 byId('filter').onchange=historyList
 setInterval(()=>{if(!document.hidden) refresh()},15000)
 document.addEventListener('visibilitychange',()=>{if(!document.hidden) refresh()})
-refresh()
+refresh(true)
 </script>
 </html>

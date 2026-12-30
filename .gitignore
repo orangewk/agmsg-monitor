@@ -65,3 +65,12 @@
 !verification/src/Decisions.antt
 !verification/src/Delivery.antt
 !verification/findings.md
+!question-sources.mts
+!question-jev.mts
+!questions.mts
+!questions.test.mts
+!questions.check.cjs
+!verification/questions/
+!verification/questions/main.rt
+!verification/questions/check.sh
+!verification/questions/README.md
