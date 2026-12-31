@@ -1,10 +1,10 @@
 // Wakes a reader when an ask addressed to the recipient arrives. No AI runs here.
 //
 // The agmsg stores are read only when their files change. A new ask leads to one batch:
-//   1. save the batch  2. write the list to the board  3. save "posting"  4. post one comment  5. advance the cursors
+//   1. save the batch  2. write the list to the board  3. save the time of the attempt  4. post one comment  5. advance the cursors
 // The cursors move only after the comment is known to exist, so a stop at any point repeats the batch instead of losing it.
 // A repeat looks for the batch's marker on the pull request first, so it does not post twice.
-// One gap remains: a comment GitHub accepted but does not list yet when the repeat looks is posted again.
+// One gap remains: a comment GitHub accepted but still does not list 10 minutes later is posted again.
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, watch, writeFileSync } from 'node:fs'
@@ -16,11 +16,12 @@ import { pathToFileURL } from 'node:url'
 import { callOf, pcCalls } from './agmsg-monitor/check.mts'
 
 type Cursors = Record<string, number>
-type Batch = {id: string, to: Cursors, count: number, posting: boolean}
+type Batch = {id: string, to: Cursors, count: number, tried: number}
 export type State = {cursors: Cursors, batch: Batch | null, lastWake: number}
+type List = {at: string, failed: string[]}
 export type Board = {
-  list: () => Promise<{at: string}>
-  publish: (list: {at: string}) => Promise<void>
+  list: () => Promise<List>
+  publish: (list: List) => Promise<void>
   hasComment: (marker: string) => Promise<boolean>
   comment: (body: string) => Promise<void>
 }
@@ -88,27 +89,76 @@ export function pending(root: string, recipient: string, state: State): boolean 
 }
 
 // Sends one batch, or finishes the one a previous run left. Throws when a step failed; the batch then stays.
+// The state in memory changes only after the same change was saved, so a failed save repeats this batch and not the next.
 export async function wake(root: string, recipient: string, statePath: string, state: State, board: Board, text: string, now = Date.now): Promise<Batch | null> {
+  const commit = (change: Partial<State>) => {
+    saveState(statePath, {...state, ...change})
+    Object.assign(state, change)
+  }
   if (!state.batch) {
     const {to, ids} = scan(root, recipient, state.cursors)
     if (!ids.length) return null
     const id = createHash('sha256').update(JSON.stringify(ids)).digest('hex').slice(0, 16)
-    state.batch = {id, to, count: ids.length, posting: false}
-    saveState(statePath, state)
+    commit({batch: {id, to, count: ids.length, tried: 0}})
   }
-  const batch = state.batch
+  const batch = state.batch!
   const marker = `<!-- agmsg-wake:${batch.id} -->`
-  if (!batch.posting || !await board.hasComment(marker)) {
-    await board.publish(await board.list())
-    batch.posting = true
-    saveState(statePath, state)
+  if (!batch.tried || !await board.hasComment(marker)) {
+    // An earlier attempt may still show up, and it counts for the spacing.
+    if (now() < batch.tried + spacingMs) throw new Error('the last comment is not listed yet')
+    const list = await board.list()
+    // The monitor leaves out the items of a team it could not read. Keep the last full list instead.
+    if (list.failed.length) throw new Error(`the list is incomplete (${list.failed.length} teams)`)
+    await board.publish(list)
+    commit({batch: {...batch, tried: now()}})
     await board.comment(`${text.replaceAll('{count}', String(batch.count))}\n\n${marker}`)
   }
-  state.cursors = batch.to
-  state.batch = null
-  state.lastWake = now()
-  saveState(statePath, state)
+  commit({cursors: batch.to, batch: null, lastWake: now()})
   return batch
+}
+
+// Decides when to read and when to send. Call look() when the stores changed.
+// A failed read or send is repeated after 1, 5 and then every 15 minutes, because no further change may come.
+export function runner(root: string, recipient: string, statePath: string, state: State, board: Board, text: string,
+  log: (line: string) => void, sent: (batch: Batch) => boolean) {
+  let timer: NodeJS.Timeout | undefined
+  let reread: NodeJS.Timeout | undefined
+  let busy = false
+  let stopped = false
+  const failures = {read: 0, send: 0}
+  const delay = (kind: 'read' | 'send') => retryMs[Math.min(failures[kind]++, retryMs.length - 1)]
+
+  const send = async () => {
+    timer = undefined
+    busy = true
+    try {
+      const batch = await wake(root, recipient, statePath, state, board, text)
+      failures.send = 0
+      if (batch) stopped = !sent(batch)
+    } catch (error) {
+      log(`failed: ${(error as Error).message}`)
+      timer = setTimeout(send, delay('send'))
+    } finally { busy = false }
+    look()
+  }
+  const look = () => {
+    if (timer || busy || stopped) return
+    clearTimeout(reread)
+    reread = undefined
+    try {
+      const found = pending(root, recipient, state)
+      failures.read = 0
+      if (!found) return
+      const now = Date.now()
+      const wait = due(now, state.lastWake) - now
+      log(`new ask, sending in ${Math.round(wait / 1000)} s`)
+      timer = setTimeout(send, wait)
+    } catch (error) {
+      log(`read failed: ${(error as Error).message}`)
+      reread = setTimeout(look, delay('read'))
+    }
+  }
+  return {look}
 }
 
 function gh(args: string[], input?: unknown): Promise<string> {
@@ -123,7 +173,7 @@ function gh(args: string[], input?: unknown): Promise<string> {
 }
 
 // Replaces orange_calls and keeps the other fields. Returns null when only the time would change.
-export function merged(current: Record<string, unknown>, list: {at: string}): Record<string, unknown> | null {
+export function merged(current: Record<string, unknown>, list: List): Record<string, unknown> | null {
   const same = (value: unknown) => JSON.stringify({...(value as object ?? {}), at: null})
   return same(current.orange_calls) === same(list) ? null : {...current, orange_calls: list}
 }
@@ -175,36 +225,12 @@ if (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === imp
   await new Promise<void>(resolve => createServer().once('error', () => { console.error('Already running'); process.exit(3) })
     .listen(process.platform === 'win32' ? '\\\\.\\pipe\\agmsg-monitor-wake' : join(homedir(), '.agmsg-monitor-wake.sock'), resolve))
   const state = start(root, recipient, statePath)
-  let timer: NodeJS.Timeout | undefined
+  const {look} = runner(root, recipient, statePath, state, board, text, log, batch => {
+    log(`sent ${batch.id} (${batch.count})`)
+    if (once) process.exit(0)
+    return true
+  })
   let check: NodeJS.Timeout | undefined
-  let busy = false
-  let failures = 0
-
-  const send = async () => {
-    timer = undefined
-    busy = true
-    try {
-      const batch = await wake(root, recipient, statePath, state, board, text)
-      failures = 0
-      if (batch) log(`sent ${batch.id} (${batch.count})`)
-      if (batch && once) process.exit(0)
-    } catch (error) {
-      log(`failed: ${(error as Error).message}`)
-      // The batch is saved, so it keeps trying: after 1, 5 and then every 15 minutes.
-      timer = setTimeout(send, retryMs[Math.min(failures++, retryMs.length - 1)])
-    } finally { busy = false }
-    look()
-  }
-  const look = () => {
-    if (timer || busy) return
-    try {
-      if (!pending(root, recipient, state)) return
-      const now = Date.now()
-      const wait = due(now, state.lastWake) - now
-      log(`new ask, sending in ${Math.round(wait / 1000)} s`)
-      timer = setTimeout(send, wait)
-    } catch (error) { log(`read failed: ${(error as Error).message}`) }
-  }
   watch(root, {recursive: true}, () => { check ??= setTimeout(() => { check = undefined; look() }, 2000) })
     .on('error', error => { log(`watch failed: ${error.message}`); process.exit(1) })
   log(`watching${once ? ' for one batch' : ''}`)
