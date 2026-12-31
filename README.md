@@ -175,9 +175,29 @@ node agmsg-monitor/check.mts --calls --bus <掲示板のパス> <宛先名>  # c
 - `calls` が空でも、`missing` と `failed` を確認してください。`missing` は宛先の登録や記録がないチーム、`failed` は読み取りに失敗したチームです。掲示板のモードでは、壊れた行、読めないファイル、送り主名か宛先名が不正な連絡のどれかがあるチームも `failed` に載せ、読めた依頼は `calls` に残します。掲示板のモードで全チームが `missing` なら、宛先名の誤りも疑ってください。
 - 書き込みや定期実行はしません。
 
+### 新しい依頼が届いたら GitHub にコメントする
+
+`wake.mts` は、`recipient` 宛ての新しい依頼が届いたときに、上の `--calls` と同じ一覧を GitHub のファイルに書き、指定したプルリクエストに1行コメントします。そのプルリクエストを購読している会話を起こす用途です。AI は使いません。依頼がない間は、コメントも書き込みもしません。
+
+`monitor.local.json` に書き込み先を指定し、モニターと `gh` の認証を用意して実行します。一覧には担当名、札、件名、プルリクエストの URL が入るため、書き込み先は非公開のリポジトリにしてください。
+
+```json
+{"recipient": "sora", "wake": {"repo": "owner/board", "pull": 3, "file": "status/pc.json", "text": "依頼が {count} 件届きました。"}}
+```
+
+```powershell
+node wake.mts --once   # 1回コメントしたら終了
+node wake.mts          # 終了するまで続ける
+```
+
+- 書き込み先の JSON ファイルは先に作っておきます。書き換えるのは `orange_calls` だけで、一覧が前回と同じなら書き込みません。
+- agmsg のデータベースのファイルが変わったときだけ、追加分を読みます。最初の依頼から60秒待ってまとめ、コメントの間隔は10分以上あけます。初回の起動より前の依頼ではコメントしません。
+- 途中で失敗した分は `~/.local/state/agmsg-monitor/wake.json` に残り、1分後、5分後、その後は15分ごとに再試行します。終了しても、次の起動で続きから処理します。
+- コメントには目印を付け、再試行の前に同じ目印を探して二重の投稿を防ぎます。GitHub が受け付けたコメントが一覧にまだ出ていない間に再試行すると、もう1件投稿することがあります。
+
 ## テストと上流のコード
 
-`node --test decisions.test.mts check.test.mts flow.test.mts empty-inbox.test.mts` で合成データによる判定テストを実行します。
+`node --test decisions.test.mts check.test.mts flow.test.mts empty-inbox.test.mts wake.test.mts` で合成データによる判定テストを実行します。
 
 同梱の差分とそのテストは [agmsg v1.9.5](https://github.com/fujibee/agmsg/tree/v1.9.5) 向けです。上流のコードの著作権表示と許諾条件は [LICENSE.agmsg](LICENSE.agmsg) にあります。
 
