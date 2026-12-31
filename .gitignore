@@ -23,6 +23,7 @@
 !decisions.mts
 !wake.mts
 !wake.test.mts
+!Install-Wake.ps1
 !decisions.test.mts
 !monitor.test.mts
 !mobile.check.cjs

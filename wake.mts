@@ -1,13 +1,15 @@
 // Wakes a reader when an ask addressed to the recipient arrives. No AI runs here.
 //
 // The agmsg stores are read only when their files change. A new ask leads to one batch:
-//   1. save the batch  2. write the list to the board  3. save the time of the attempt  4. post one comment  5. advance the cursors
+//   1. write the list to the board  2. save the batch with the time of the attempt  3. post one comment  4. advance the cursors
 // The cursors move only after the comment is known to exist, so a stop at any point repeats the batch instead of losing it.
 // A repeat looks for the batch's marker on the pull request first, so it does not post twice.
+// During the quiet hours nothing is posted; what arrived then becomes one comment when they end.
+// A store or a team that cannot be read is left behind on its own, and the others go on.
 // One gap remains: a comment GitHub accepted but still does not list 10 minutes later is posted again.
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, watch, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, watch, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -18,7 +20,9 @@ import { callOf, pcCalls } from './agmsg-monitor/check.mts'
 type Cursors = Record<string, number>
 type Batch = {id: string, to: Cursors, count: number, tried: number}
 export type State = {cursors: Cursors, batch: Batch | null, lastWake: number}
-type List = {at: string, failed: string[]}
+type Listed = {key: string, team: string}
+type List = {at: string, failed: string[], calls: Listed[]}
+export type Quiet = [from: number, to: number] // local hours, such as 22 and 8
 export type Board = {
   list: () => Promise<List>
   publish: (list: List) => Promise<void>
@@ -29,6 +33,7 @@ export type Board = {
 export const settleMs = 60_000 // asks sent close together become one comment
 export const spacingMs = 10 * 60_000 // at most 6 comments an hour
 const retryMs = [60_000, 5 * 60_000, 15 * 60_000]
+const napMs = 15 * 60_000 // longest single timer, so a changed clock or a sleep is noticed
 
 function stores(root: string): string[] {
   const teams = join(root, 'teams')
@@ -37,24 +42,27 @@ function stores(root: string): string[] {
 }
 
 // Reads what was added after the cursors. A store that shrank was replaced, so its cursor restarts at the new end.
+// A store that cannot be read goes to failed and gets no new cursor, so its asks are found once it can be read.
 export function scan(root: string, recipient: string, cursors: Cursors) {
   const to: Cursors = {}
   const ids: string[] = []
+  const failed: string[] = []
   for (const name of stores(root)) {
-    const db = new DatabaseSync(join(root, name), {readOnly: true})
+    let db: DatabaseSync | undefined
     try {
+      db = new DatabaseSync(join(root, name), {readOnly: true})
       db.exec('PRAGMA busy_timeout = 2000')
       const end = Number(db.prepare('SELECT COALESCE(MAX(seq), 0) AS seq FROM events').get()!.seq)
-      to[name] = end
       const from = cursors[name] ?? 0
-      if (from >= end) continue
-      const rows = db.prepare(`SELECT id, team, from_agent, at, body FROM events
+      const rows = from >= end ? [] : db.prepare(`SELECT id, team, from_agent, at, body FROM events
         WHERE type = 'message_sent' AND to_agent = ? AND seq > ? AND seq <= ? ORDER BY seq`).all(recipient, from, end)
-      for (const row of rows) if (row.from_agent !== recipient &&
-        callOf(String(row.team), String(row.from_agent), String(row.at), row.body, '')) ids.push(String(row.id))
-    } finally { db.close() }
+      const asks = rows.filter(row => row.from_agent !== recipient &&
+        callOf(String(row.team), String(row.from_agent), String(row.at), row.body, ''))
+      ids.push(...asks.map(row => String(row.id)))
+      to[name] = end
+    } catch { failed.push(name) } finally { db?.close() }
   }
-  return {to, ids}
+  return {to, ids, failed}
 }
 
 export function loadState(path: string): State | null {
@@ -74,18 +82,20 @@ export function saveState(path: string, state: State) {
 export function start(root: string, recipient: string, statePath: string): State {
   const known = loadState(statePath)
   if (known) return known
-  const state = {cursors: scan(root, recipient, {}).to, batch: null, lastWake: 0}
+  const {to, failed} = scan(root, recipient, {})
+  // Without a starting point, every old ask in that store would look new later.
+  if (failed.length) throw new Error(`cannot read ${failed.length} stores`)
+  const state = {cursors: to, batch: null, lastWake: 0}
   saveState(statePath, state)
   return state
 }
 
-// True when something waits to be sent. Changes without an ask only move the cursors, in memory.
-export function pending(root: string, recipient: string, state: State): boolean {
-  if (state.batch) return true
-  const {to, ids} = scan(root, recipient, state.cursors)
-  if (ids.length) return true
-  state.cursors = to
-  return false
+// found is true when something waits to be sent. Changes without an ask only move the cursors, in memory.
+export function pending(root: string, recipient: string, state: State): {found: boolean, failed: string[]} {
+  if (state.batch) return {found: true, failed: []}
+  const {to, ids, failed} = scan(root, recipient, state.cursors)
+  if (!ids.length) state.cursors = {...state.cursors, ...to}
+  return {found: ids.length > 0, failed}
 }
 
 // Sends one batch, or finishes the one a previous run left. Throws when a step failed; the batch then stays.
@@ -95,39 +105,48 @@ export async function wake(root: string, recipient: string, statePath: string, s
     saveState(statePath, {...state, ...change})
     Object.assign(state, change)
   }
-  if (!state.batch) {
+  // A saved batch may have been posted, so it stays as it is. Until then each attempt collects the asks anew.
+  let batch = state.batch
+  if (!batch) {
     const {to, ids} = scan(root, recipient, state.cursors)
     if (!ids.length) return null
     const id = createHash('sha256').update(JSON.stringify(ids)).digest('hex').slice(0, 16)
-    commit({batch: {id, to, count: ids.length, tried: 0}})
+    batch = {id, to, count: ids.length, tried: 0}
   }
-  const batch = state.batch!
   const marker = `<!-- agmsg-wake:${batch.id} -->`
   if (!batch.tried || !await board.hasComment(marker)) {
     // An earlier attempt may still show up, and it counts for the spacing.
     if (now() < batch.tried + spacingMs) throw new Error('the last comment is not listed yet')
-    const list = await board.list()
-    // The monitor leaves out the items of a team it could not read. Keep the last full list instead.
-    if (list.failed.length) throw new Error(`the list is incomplete (${list.failed.length} teams)`)
-    await board.publish(list)
-    commit({batch: {...batch, tried: now()}})
+    await board.publish(await board.list())
+    batch = {...batch, tried: now()}
+    commit({batch})
     await board.comment(`${text.replaceAll('{count}', String(batch.count))}\n\n${marker}`)
   }
-  commit({cursors: batch.to, batch: null, lastWake: now()})
+  commit({cursors: {...state.cursors, ...batch.to}, batch: null, lastWake: now()})
   return batch
 }
 
 // Decides when to read and when to send. Call look() when the stores changed.
 // A failed read or send is repeated after 1, 5 and then every 15 minutes, because no further change may come.
 export function runner(root: string, recipient: string, statePath: string, state: State, board: Board, text: string,
-  log: (line: string) => void, sent: (batch: Batch) => boolean) {
+  log: (line: string) => void, sent: (batch: Batch) => boolean, quiet?: Quiet) {
   let timer: NodeJS.Timeout | undefined
   let reread: NodeJS.Timeout | undefined
   let busy = false
   let stopped = false
+  let unread = 0
   const failures = {read: 0, send: 0}
   const delay = (kind: 'read' | 'send') => retryMs[Math.min(failures[kind]++, retryMs.length - 1)]
 
+  // The time is checked again when the timer fires: a computer that slept may wake up in the quiet hours.
+  const arm = (at: number) => {
+    timer = setTimeout(() => {
+      const now = Date.now()
+      const next = Math.max(at, afterQuiet(now, quiet))
+      if (next > now) arm(next)
+      else void send()
+    }, Math.min(Math.max(at - Date.now(), 0), napMs))
+  }
   const send = async () => {
     timer = undefined
     busy = true
@@ -137,7 +156,7 @@ export function runner(root: string, recipient: string, statePath: string, state
       if (batch) stopped = !sent(batch)
     } catch (error) {
       log(`failed: ${(error as Error).message}`)
-      timer = setTimeout(send, delay('send'))
+      arm(Date.now() + delay('send'))
     } finally { busy = false }
     look()
   }
@@ -146,13 +165,15 @@ export function runner(root: string, recipient: string, statePath: string, state
     clearTimeout(reread)
     reread = undefined
     try {
-      const found = pending(root, recipient, state)
-      failures.read = 0
+      const {found, failed} = pending(root, recipient, state)
+      if (failed.length !== unread) log(`stores that cannot be read: ${unread = failed.length}`)
+      if (failed.length) reread = setTimeout(look, delay('read'))
+      else failures.read = 0
       if (!found) return
       const now = Date.now()
-      const wait = due(now, state.lastWake) - now
-      log(`new ask, sending in ${Math.round(wait / 1000)} s`)
-      timer = setTimeout(send, wait)
+      const at = afterQuiet(due(now, state.lastWake), quiet)
+      log(`new ask, sending in ${Math.round((at - now) / 1000)} s`)
+      arm(at)
     } catch (error) {
       log(`read failed: ${(error as Error).message}`)
       reread = setTimeout(look, delay('read'))
@@ -173,9 +194,13 @@ function gh(args: string[], input?: unknown): Promise<string> {
 }
 
 // Replaces orange_calls and keeps the other fields. Returns null when only the time would change.
+// The monitor leaves out the asks of a team it could not read, so those stay as last written. The team is in failed.
 export function merged(current: Record<string, unknown>, list: List): Record<string, unknown> | null {
   const same = (value: unknown) => JSON.stringify({...(value as object ?? {}), at: null})
-  return same(current.orange_calls) === same(list) ? null : {...current, orange_calls: list}
+  const before = (current.orange_calls as Partial<List> | undefined)?.calls ?? []
+  const kept = before.filter(old => list.failed.includes(old.team) && !list.calls.some(call => call.key === old.key))
+  const next = {...list, calls: [...list.calls, ...kept]}
+  return same(current.orange_calls) === same(next) ? null : {...current, orange_calls: next}
 }
 
 export function githubBoard(repo: string, pull: number, file: string, call = gh): Board {
@@ -207,32 +232,66 @@ export function due(firstSeen: number, lastWake: number) {
   return Math.max(firstSeen + settleMs, lastWake + spacingMs)
 }
 
+// Moves a time inside the quiet hours to their end. The hours may span midnight.
+export function afterQuiet(at: number, quiet?: Quiet) {
+  if (!quiet) return at
+  const [from, to] = quiet
+  const time = new Date(at)
+  const hour = time.getHours()
+  if (from < to ? hour < from || hour >= to : hour < from && hour >= to) return at
+  if (hour >= to) time.setDate(time.getDate() + 1)
+  return time.setHours(to, 0, 0, 0)
+}
+
 if (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url) {
   const once = process.argv[2] === '--once'
-  if (process.argv.length > (once ? 3 : 2)) { console.error('Usage: node wake.mts [--once]'); process.exit(2) }
+  const check = process.argv[2] === '--check' // reads the settings and ends
+  if (process.argv.length > (once || check ? 3 : 2)) { console.error('Usage: node wake.mts [--once | --check]'); process.exit(2) }
   const settings = JSON.parse(readFileSync(new URL('./monitor.local.json', import.meta.url), 'utf8'))
-  const {repo, pull, file, text} = settings.wake ?? {}
+  const {repo, pull, file, text, quiet} = settings.wake ?? {}
+  const hour = (value: unknown) => Number.isInteger(value) && Number(value) >= 0 && Number(value) < 24
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !Number.isInteger(pull) || !/^[\w-][\w./-]*\.json$/.test(file) || file.includes('..') ||
-    typeof text !== 'string' || !text.trim()) {
-    console.error('Set wake.repo, wake.pull, wake.file and wake.text in monitor.local.json'); process.exit(2)
+    typeof text !== 'string' || !text.trim() ||
+    (quiet !== undefined && !(Array.isArray(quiet) && quiet.length === 2 && quiet.every(hour) && quiet[0] !== quiet[1]))) {
+    console.error('Set wake.repo, wake.pull, wake.file and wake.text (and wake.quiet as two different hours) in monitor.local.json'); process.exit(2)
   }
+  if (check) process.exit(0)
   const recipient: string = settings.recipient ?? 'operator'
   const root = join(homedir(), '.agents/skills/agmsg195/db')
   const statePath = join(homedir(), '.local/state/agmsg-monitor/wake.json')
   const board = githubBoard(repo, pull, file)
-  const log = (line: string) => console.log(`${new Date().toISOString()} ${line}`)
+  // Started at logon there is no window, so the lines also go to a file. It holds counts only.
+  const logPath = join(dirname(statePath), 'wake.log')
+  mkdirSync(dirname(logPath), {recursive: true})
+  if (existsSync(logPath) && statSync(logPath).size > 1 << 20) renameSync(logPath, logPath + '.old')
+  const log = (line: string) => {
+    const entry = `${new Date().toISOString()} ${line}`
+    console.log(entry)
+    try { appendFileSync(logPath, entry + '\n') } catch {}
+  }
   // Two copies would each post the same batch. The pipe goes away with the process, so a crash leaves nothing behind.
   await new Promise<void>(resolve => createServer().once('error', () => { console.error('Already running'); process.exit(3) })
     .listen(process.platform === 'win32' ? '\\\\.\\pipe\\agmsg-monitor-wake' : join(homedir(), '.agmsg-monitor-wake.sock'), resolve))
-  const state = start(root, recipient, statePath)
+  let state: State | undefined
+  while (!state) try { state = start(root, recipient, statePath) } catch (error) {
+    log(`start failed: ${(error as Error).message}`)
+    await new Promise(resolve => setTimeout(resolve, retryMs[0]))
+  }
   const {look} = runner(root, recipient, statePath, state, board, text, log, batch => {
     log(`sent ${batch.id} (${batch.count})`)
     if (once) process.exit(0)
     return true
-  })
-  let check: NodeJS.Timeout | undefined
-  watch(root, {recursive: true}, () => { check ??= setTimeout(() => { check = undefined; look() }, 2000) })
-    .on('error', error => { log(`watch failed: ${error.message}`); process.exit(1) })
+  }, quiet)
+  let soon: NodeJS.Timeout | undefined
+  // Nothing else restarts a failed watch, and without it no ask is noticed.
+  const follow = () => {
+    const again = () => { log('watch failed'); setTimeout(() => { follow(); look() }, retryMs[0]) }
+    try {
+      const watcher = watch(root, {recursive: true}, () => { soon ??= setTimeout(() => { soon = undefined; look() }, 2000) })
+      watcher.once('error', () => { watcher.close(); again() })
+    } catch { again() }
+  }
+  follow()
   log(`watching${once ? ' for one batch' : ''}`)
   look()
 }

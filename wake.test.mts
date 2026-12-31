@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
-import { due, githubBoard, loadState, merged, pending, runner, spacingMs, settleMs, start, wake, type Board } from './wake.mts'
+import { afterQuiet, due, githubBoard, loadState, merged, pending, runner, spacingMs, settleMs, start, wake, type Board, type Quiet } from './wake.mts'
 
 function setup(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'agmsg-wake-'))
@@ -25,7 +25,7 @@ function setup(t: TestContext) {
   const fail = {list: false, publish: false, before: false, after: false, lookup: false}
   let published = 0
   const board: Board = {
-    async list() { if (fail.list) throw new Error('list'); return {at: 'now', failed: [...failed]} },
+    async list() { if (fail.list) throw new Error('list'); return {at: 'now', failed: [...failed], calls: []} },
     async publish() { if (fail.publish) throw new Error('publish'); published++ },
     async hasComment(marker) { if (fail.lookup) throw new Error('lookup'); return comments.some(body => body.includes(marker)) },
     async comment(body) {
@@ -46,7 +46,7 @@ test('asks that were there before the first run wake no one', async t => {
   const s = setup(t)
   s.send('【判断】件名: 前からある依頼')
   const state = s.open()
-  assert.equal(pending(s.root, 'sora', state), false)
+  assert.equal(pending(s.root, 'sora', state).found, false)
   assert.equal(await s.run(state), null)
   assert.equal(s.comments.length, 0)
 })
@@ -57,10 +57,10 @@ test('only asks to the recipient wake, and several become one comment without th
   s.send('【完了】終わりました')
   s.send('【判断】別の人宛て', {to: 'nagi'})
   s.send('【判断】自分から自分', {from: 'sora'})
-  assert.equal(pending(s.root, 'sora', state), false)
+  assert.equal(pending(s.root, 'sora', state).found, false)
   s.send('【判断】件名: 秘密の件')
   s.send('【承認】もう1件', {store: 'teams/other/messages.db'})
-  assert.equal(pending(s.root, 'sora', state), true)
+  assert.equal(pending(s.root, 'sora', state).found, true)
   assert.equal((await s.run(state))?.count, 2)
   assert.equal(s.comments.length, 1)
   assert.match(s.comments[0], /^nami: 2 new\n\n<!-- agmsg-wake:[0-9a-f]{16} -->$/)
@@ -78,7 +78,7 @@ for (const step of ['list', 'publish', 'before'] as const) test(`a failure at "$
   assert.equal(s.comments.length, 0)
   s.fail[step] = false
   s.later(spacingMs)
-  assert.equal(pending(s.root, 'sora', s.open()), true)
+  assert.equal(pending(s.root, 'sora', s.open()).found, true)
   await s.run()
   assert.equal(s.comments.length, 1)
   assert.equal(await s.run(), null)
@@ -116,17 +116,111 @@ test('an ask that arrives while a batch is unfinished goes into the next one', a
   assert.notEqual(s.comments[0], s.comments[1])
 })
 
-test('a list that misses a team is not published, and the ask stays', async t => {
+test('a team missing from the list does not hold back the others', async t => {
   const s = setup(t)
   s.open()
   s.send('【質問】届きますか')
-  s.failed.push('demo')
-  await assert.rejects(s.run(), /incomplete/)
-  assert.equal(s.published(), 0)
-  assert.equal(s.comments.length, 0)
-  s.failed.pop()
+  s.failed.push('other')
   await s.run()
   assert.equal(s.published(), 1)
+  assert.equal(s.comments.length, 1)
+})
+
+test('asks of a team that could not be read stay as last written', () => {
+  const call = (key: string, team: string) => ({key, team})
+  const old = {orange_calls: {at: 'a', failed: [], calls: [call('1', 'demo'), call('2', 'other'), call('3', 'other')]}}
+  const next = merged(old, {at: 'b', failed: ['other'], calls: [call('3', 'other'), call('4', 'demo')]})
+  assert.deepEqual(next, {orange_calls: {at: 'b', failed: ['other'], calls: [call('3', 'other'), call('4', 'demo'), call('2', 'other')]}})
+  assert.equal(merged(next!, {at: 'c', failed: ['other'], calls: [call('3', 'other'), call('4', 'demo')]}), null)
+  assert.deepEqual(merged(next!, {at: 'd', failed: [], calls: []}), {orange_calls: {at: 'd', failed: [], calls: []}})
+})
+
+test('a store that cannot be read holds back only its own asks, and none is counted twice', async t => {
+  const s = setup(t)
+  s.send('【質問】前からある依頼', {store: 'teams/other/messages.db'})
+  const state = s.open()
+  s.send('【質問】読めない側', {store: 'teams/other/messages.db'})
+  s.send('【質問】読める側')
+  const store = join(s.root, 'teams/other/messages.db')
+  renameSync(store, store + '.away')
+  mkdirSync(store)
+  assert.equal(pending(s.root, 'sora', state).failed.length, 1)
+  assert.equal((await s.run(state))?.count, 1)
+  assert.deepEqual(pending(s.root, 'sora', state), {found: false, failed: ['teams/other/messages.db']})
+  rmdirSync(store)
+  renameSync(store + '.away', store)
+  assert.equal((await s.run())?.count, 1) // also after a restart: only the new ask of that store
+  assert.equal(await s.run(), null)
+  assert.equal(s.comments.length, 2)
+})
+
+test('the first run needs every store', t => {
+  const s = setup(t)
+  mkdirSync(join(s.root, 'teams/other/messages.db'), {recursive: true})
+  assert.throws(() => s.open(), /cannot read 1/)
+  assert.equal(loadState(s.statePath), null)
+})
+
+const local = (day: number, hour: number, minute = 0) => new Date(2026, 0, day, hour, minute).getTime()
+const night: Quiet = [22, 8]
+
+test('quiet hours end at the morning hour, also across midnight and months', () => {
+  assert.equal(afterQuiet(local(1, 21, 59), night), local(1, 21, 59))
+  assert.equal(afterQuiet(local(1, 22), night), local(2, 8))
+  assert.equal(afterQuiet(local(2, 0, 30), night), local(2, 8))
+  assert.equal(afterQuiet(local(2, 8), night), local(2, 8))
+  assert.equal(afterQuiet(local(31, 23), night), local(32, 8))
+  assert.equal(afterQuiet(local(1, 2), [1, 6]), local(1, 6))
+  assert.equal(afterQuiet(local(1, 0, 59), [1, 6]), local(1, 0, 59))
+  assert.equal(afterQuiet(local(1, 23)), local(1, 23))
+})
+
+test('asks of one night become one comment in the morning, also when a send failed or the program restarted', async t => {
+  const s = setup(t)
+  const state = s.open()
+  t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: local(1, 21, 50)})
+  const at: number[] = []
+  const comment = s.board.comment
+  s.board.comment = async body => { at.push(Date.now()); await comment(body) }
+  const counts: number[] = []
+  const open = (from: typeof state, live: () => boolean) => runner(s.root, 'sora', s.statePath, from,
+    {...s.board, list: async () => { if (!live()) return new Promise<never>(() => {}); return s.board.list() }},
+    'x', () => {}, batch => { counts.push(batch.count); return true }, night)
+  const pass = async (minutes: number) => { for (let i = 0; i < minutes; i++) { t.mock.timers.tick(60_000); await flush() } }
+  s.fail.list = true
+  let first = true
+  const one = open(state, () => first)
+  s.send('【質問】21:50、送信に失敗')
+  one.look()
+  await pass(60)
+  s.send('【質問】夜')
+  one.look()
+  s.fail.list = false
+  await pass(60)
+  assert.equal(at.length, 0)
+  first = false // the first process is gone; a second one starts at 23:50
+  const two = open(s.open(), () => true)
+  two.look()
+  s.send('【質問】夜、再起動のあと')
+  two.look()
+  await pass(9 * 60)
+  assert.deepEqual(at.map(time => new Date(time).getHours()), [8])
+  assert.deepEqual(counts, [3])
+})
+
+test('a timer that fires late, inside the quiet hours, waits for the morning', async t => {
+  const s = setup(t)
+  const state = s.open()
+  t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: local(1, 21, 55)})
+  const {look} = runner(s.root, 'sora', s.statePath, state, s.board, 'x', () => {}, () => true, night)
+  s.send('【質問】寝る前')
+  look()
+  t.mock.timers.setTime(local(1, 23)) // asleep from 21:55 to 23:00
+  await flush()
+  t.mock.timers.tick(settleMs)
+  await flush()
+  assert.equal(s.comments.length, 0)
+  for (let i = 0; i < 10 * 6; i++) { t.mock.timers.tick(10 * 60_000); await flush() }
   assert.equal(s.comments.length, 1)
 })
 
@@ -168,10 +262,10 @@ test('when the final save fails, the same batch is finished and the next ask wai
   rmdirSync(blocker)
   assert.equal((await s.run(state))?.count, 1)
   assert.equal(s.comments.length, 1)
-  assert.equal(pending(s.root, 'sora', state), true)
+  assert.equal(pending(s.root, 'sora', state).found, true)
 })
 
-const flush = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)) }
+async function flush() { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)) }
 
 test('a store that could not be read is read again without another change', async t => {
   const s = setup(t)
@@ -184,7 +278,7 @@ test('a store that could not be read is read again without another change', asyn
   renameSync(store, store + '.away')
   mkdirSync(store)
   look()
-  assert.match(lines[0], /^read failed/)
+  assert.match(lines[0], /cannot be read: 1/)
   t.mock.timers.tick(60_000)
   rmdirSync(store)
   renameSync(store + '.away', store)
@@ -237,15 +331,16 @@ test('comments are spaced out', () => {
 })
 
 test('the board file keeps its other fields and is not rewritten for a new time alone', async () => {
-  const old = {summary: {n: 1}, orange_calls: {at: 'a', calls: [1]}}
-  assert.equal(merged(old, {at: 'b', calls: [1]} as never), null)
-  assert.deepEqual(merged(old, {at: 'b', calls: []} as never), {summary: {n: 1}, orange_calls: {at: 'b', calls: []}})
+  const calls = [{key: '1', team: 'demo'}]
+  const old = {summary: {n: 1}, orange_calls: {at: 'a', failed: [], calls}}
+  assert.equal(merged(old, {at: 'b', failed: [], calls}), null)
+  assert.deepEqual(merged(old, {at: 'b', failed: [], calls: []}), {summary: {n: 1}, orange_calls: {at: 'b', failed: [], calls: []}})
   const sent: {args: string[], input: any}[] = []
   const board = githubBoard('o/r', 3, 'a/pc.json', async (args, input) => {
     sent.push({args, input})
     return JSON.stringify({sha: 'abc', content: Buffer.from(JSON.stringify(old)).toString('base64')})
   })
-  await board.publish({at: 'b', calls: []} as never)
+  await board.publish({at: 'b', failed: [], calls: []})
   assert.equal(sent[1].input.sha, 'abc')
   assert.deepEqual(JSON.parse(Buffer.from(sent[1].input.content, 'base64').toString()).summary, {n: 1})
 })
