@@ -31,7 +31,8 @@ export type Board = {
 }
 
 export const settleMs = 60_000 // asks sent close together become one comment
-export const spacingMs = 10 * 60_000 // at most 6 comments an hour
+export const spacingMs = 60 * 60_000 // between two batches
+export const relistMs = 10 * 60_000 // how long an accepted comment may take to be listed
 const retryMs = [60_000, 5 * 60_000, 15 * 60_000]
 const napMs = 15 * 60_000 // longest single timer, so a changed clock or a sleep is noticed
 
@@ -115,8 +116,8 @@ export async function wake(root: string, recipient: string, statePath: string, s
   }
   const marker = `<!-- agmsg-wake:${batch.id} -->`
   if (!batch.tried || !await board.hasComment(marker)) {
-    // An earlier attempt may still show up, and it counts for the spacing.
-    if (now() < batch.tried + spacingMs) throw new Error('the last comment is not listed yet')
+    // An earlier attempt may still show up.
+    if (now() < batch.tried + relistMs) throw new Error('the last comment is not listed yet')
     await board.publish(await board.list())
     batch = {...batch, tried: now()}
     commit({batch})

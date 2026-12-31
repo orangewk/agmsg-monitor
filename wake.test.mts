@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
-import { afterQuiet, due, githubBoard, loadState, merged, pending, runner, spacingMs, settleMs, start, wake, type Board, type Quiet } from './wake.mts'
+import { afterQuiet, due, githubBoard, loadState, merged, pending, relistMs, runner, spacingMs, settleMs, start, wake, type Board, type Quiet } from './wake.mts'
 
 function setup(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'agmsg-wake-'))
@@ -77,7 +77,7 @@ for (const step of ['list', 'publish', 'before'] as const) test(`a failure at "$
   await assert.rejects(s.run())
   assert.equal(s.comments.length, 0)
   s.fail[step] = false
-  s.later(spacingMs)
+  s.later(relistMs)
   assert.equal(pending(s.root, 'sora', s.open()).found, true)
   await s.run()
   assert.equal(s.comments.length, 1)
@@ -224,7 +224,7 @@ test('a timer that fires late, inside the quiet hours, waits for the morning', a
   assert.equal(s.comments.length, 1)
 })
 
-test('a comment that is not listed is posted again only after the spacing', async t => {
+test('a comment that is not listed is posted again only after 10 minutes', async t => {
   const s = setup(t)
   s.open()
   s.send('【質問】届きますか')
@@ -232,7 +232,7 @@ test('a comment that is not listed is posted again only after the spacing', asyn
   await assert.rejects(s.run())
   s.fail.after = false
   const listed = s.comments.splice(0) // accepted, not listed yet
-  s.later(spacingMs - 1)
+  s.later(relistMs - 1)
   await assert.rejects(s.run(), /not listed yet/)
   assert.equal(s.comments.length, 0)
   s.comments.push(...listed) // listed late: found without waiting
@@ -242,7 +242,7 @@ test('a comment that is not listed is posted again only after the spacing', asyn
   s.fail.before = true
   await assert.rejects(s.run())
   s.fail.before = false
-  s.later(spacingMs)
+  s.later(relistMs)
   await s.run()
   assert.equal(s.comments.length, 2)
 })
@@ -320,14 +320,14 @@ test('comments of two batches are at least the spacing apart', async t => {
   const {look} = runner(s.root, 'sora', s.statePath, state, s.board, 'x', () => {}, () => true)
   s.send('【質問】1件目')
   look()
-  for (let i = 0; i < 20; i++) { t.mock.timers.tick(60_000); await flush(); if (i === 1) { s.send('【質問】2件目'); look() } }
+  for (let i = 0; i < 80; i++) { t.mock.timers.tick(60_000); await flush(); if (i === 1) { s.send('【質問】2件目'); look() } }
   assert.equal(at.length, 2)
   assert.ok(at[1] - at[0] >= spacingMs)
 })
 
 test('comments are spaced out', () => {
-  assert.equal(due(1_000_000, 0), 1_000_000 + settleMs)
-  assert.equal(due(1_000_000, 999_000), 999_000 + spacingMs)
+  assert.equal(due(1e12, 0), 1e12 + settleMs)
+  assert.equal(due(1e12, 1e12 - 1000), 1e12 - 1000 + spacingMs)
 })
 
 test('the board file keeps its other fields and is not rewritten for a new time alone', async () => {
