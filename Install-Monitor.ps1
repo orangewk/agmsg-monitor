@@ -47,7 +47,7 @@ if (!$runtime) {
     }
     if ((Get-FileHash $runtime -Algorithm SHA256).Hash -ne $hash) { throw 'Unexpected runtime hash.' }
 }
-$files='monitor.mts','bridge.mts','tracking.mts','empty-inbox.mts','decisions.mts','index.html','agmsg-monitor\flow.mts','MonitorTray.cs','Install-Tray.ps1'
+$files='monitor.mts','delivery.mts','bridge.mts','tracking.mts','empty-inbox.mts','decisions.mts','index.html','agmsg-monitor\flow.mts','MonitorTray.cs','Install-Tray.ps1'
 foreach ($name in $files) { if (!(Test-Path "$PSScriptRoot\$name")) { throw "Missing $name. Extract the entire archive." } }
 New-Item -Type Directory -Path "$root\agmsg-monitor" -Force | Out-Null
 foreach ($name in $files) { Copy-Item -LiteralPath "$PSScriptRoot\$name" -Destination "$root\$name" }

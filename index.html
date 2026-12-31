@@ -167,6 +167,7 @@ summary:focus-visible,button:focus-visible{outline:2px solid #98eeda}
 <button id="refresh">更新</button></header>
 <div class="row" id="health"><h1 id="state">配信状態を確認中…</h1><small id="version"></small><small class="push" id="stamp"></small></div>
 <p id="notice" role="status"></p>
+<div id="delivery" class="warn" role="status" hidden style="white-space:pre-line;padding:10px 0;line-height:1.6"></div>
 <div id="office">
 <div class="row"><h2>全社の状況</h2><small id="scope">全チームを確認中</small></div>
 <div id="metrics">
@@ -526,6 +527,7 @@ play.onclick=()=>{
 byId('resetMap').onclick=()=>selectAgent('')
 let routeTimer
 function invalidateRoutes(){
+  showDelivery(null)
   if(snapshot) snapshot.validUntil=0
   clearTimeout(routeTimer)
   for(const link of document.querySelectorAll('.chatLink')){
@@ -691,6 +693,18 @@ function showFlow(){
   const incomplete=snapshot?.daemon?.seats.some(s=>'inboxScan' in s&&(!s.inboxScan||s.inboxScan.partial||s.inboxScan.gaps))
   byId('atAGlance').textContent=[callPartial?'__RECIPIENT__ 宛て':'',flowError?'詰まり':flowData&&failed.length?failed.map(teamLabel).join('、'):'',incomplete||!snapshot?.daemon?'空振り':''].filter(Boolean).join('・').replace(/^(.+)$/,'* 一部未確認　$1')
   return repeats
+}
+function showDelivery(report){
+  const box=byId('delivery'),lines=[]
+  const labels={missing:'通知先が未登録',unknown:'通知先を確認できません',unreachable:'通知が届いていません'}
+  for(const item of report?.items||[]){
+    const start=new Date(item.since).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
+    lines.push(item.team+' / '+item.name+'　'+labels[item.kind]+'（'+start+'から・日本時間）')
+  }
+  if(lines.length) lines.unshift('通知の配送警告　'+lines.length+'件')
+  if(!report||report.incomplete) lines.push(lines.length?'ほかの配送警告は一部確認できません':'配送警告を確認できません')
+  box.textContent=lines.join('\n')
+  box.hidden=!lines.length
 }
 function showLoops(service){
   const repeats=showFlow()
@@ -972,6 +986,7 @@ function render(data){
   byId('team').options[0].text='全社'
   byId('scope').textContent=data.teams.length+' チーム · 全社集計'
   const service=data.daemon
+  showDelivery(service?.delivery)
   showLoops(service)
   showChats(service)
   showDecisions()

@@ -1,3 +1,4 @@
+import {deliveryWarnings} from './delivery.mts'
 import {bridge} from './bridge.mts'
 import { isIPv4 } from 'node:net'
 import { createServer, type RequestListener } from 'node:http'
@@ -415,7 +416,10 @@ const handle: RequestListener = async (req, res) => {
     if (!current || team !== current.team || lastVisit - current.time > 9000) {
       current = {team, time: lastVisit, result: collect(team)}
     }
-    const snapshot = await current.result
+    const cached = await current.result
+    const delivery = cached.daemon?.text?.startsWith('agmsgd is running')
+      ? await deliveryWarnings(join(homedir(),'.agents','skills',core,'run')) : null
+    const snapshot = {...cached,daemon:cached.daemon && {...cached.daemon,delivery}}
     res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({...snapshot, teams, teamLabels:settings.teamLabels, activityTeams:teams.filter(team=>Array.isArray(settings.activityTeams)&&settings.activityTeams.includes(team)), serverAt:Date.now()}))
   } catch {
     res.writeHead(503).end()
