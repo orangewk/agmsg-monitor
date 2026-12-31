@@ -11,9 +11,9 @@ for(const [view,width] of [['pc',1280],['pc',390],['phone',390]])test(view+' 追
  const errors=[]
  p.on('pageerror',e=>errors.push(e.message))
  const at=Date.now(),team='orchard',url='https://github.com/example/demo/pull/42'
- const g={at,team,members:[{name:'mika',types:['Codex']}],messages:[],flags:[],unread:0}
- const seat={name:'mika',team,label:'Codex',chat:'codex://threads/00000000-0000-0000-0000-000000000000',state:'addressable',inboxScan:{decisions:{pending:{reason:'マージの判断',at:at-600000,refs:[url]},last:{reason:'配備・公開の判断',at:at-1600000,reply:at-700000,action:at-693000,refs:['PR #4']}}}}
- const data={'/snapshot':{...g,teams:[team],teamLabels:{orchard:'Orchard・共通連絡'},serverAt:at,daemon:{checkedAt:at,text:'agmsgd is running',seats:[seat],warnings:[],pending:[],expired:[]}},'/flow':{at,groups:[g]},'/calls':{items:[{key:'test',team,from:'mika',at:new Date(at-300000).toISOString(),body:'【承認】PR 25 を公開してよいですか？'}],failed:[],missing:[]}}
+ const g={at,team,members:[{name:'mika',types:['Codex']}],messages:[],flags:[{kind:'reply',from:'mika',to:'bot',at:at-1200000}],unread:0}
+ const seat={name:'mika',team,label:'Codex',chat:'codex://threads/00000000-0000-0000-0000-000000000000',state:'addressable',inboxGuard:{count:8,last:at-30000},inboxScan:{decisions:{pending:{reason:'マージの判断',at:at-600000,refs:[url]},last:{reason:'配備・公開の判断',at:at-1600000,reply:at-700000,action:at-693000,refs:['PR #4']}}}}
+ const data={'/snapshot':{...g,teams:[team],teamLabels:{orchard:'Orchard・共通連絡'},serverAt:at,daemon:{checkedAt:at,text:'agmsgd is running',seats:[seat],delivery:{items:[]},warnings:[],pending:[],expired:[]}},'/flow':{at,groups:[g]},'/calls':{items:[{key:'test',team,from:'mika',at:new Date(at-300000).toISOString(),body:'【承認】PR 25 を公開してよいですか？'}],failed:[],missing:[]}}
 
  const id='11111111-2222-3333-4444-555555555555'
  const q={at:at-1500000,reason:'配備・公開の判断',via:'rule',uncertain:false}
@@ -37,6 +37,33 @@ for(const [view,width] of [['pc',1280],['pc',390],['phone',390]])test(view+' 追
  p.setDefaultTimeout(4500)
  await p.goto(origin+'/')
  await p.locator('#qrows .qitem').first().waitFor()
+ const primary=p.locator('#metrics button')
+ assert.deepEqual(await primary.locator('.metricHeading').allTextContents(),['自分への質問','仕事の詰まり'])
+ assert.deepEqual(await primary.locator('#decisions span').allTextContents(),['依頼 1','推定 1'])
+ assert.equal(await p.locator('#stuck').textContent(),'1')
+ assert.equal(await p.locator('#metrics #qjump').count(),1)
+ assert.equal(await p.locator('#metrics #issues,#metrics #autoTitle').count(),0)
+ assert.match(await p.locator('#systemHealth #loops summary').innerText(),/異常候補.*0 件/)
+ assert.match(await p.locator('#systemHealth #auto summary').innerText(),/自動集約.*起動後 8 回/)
+ assert.ok(await p.locator('#metrics').evaluate(n=>{
+   const cards=[...n.children].map(c=>c.getBoundingClientRect())
+   return cards.length===2&&cards[0].top===cards[1].top&&cards[0].right<=cards[1].left&&cards[1].right<=innerWidth&&n.scrollWidth<=n.clientWidth
+ }))
+ if(process.env.QUESTION_SHOTS){
+   const path=process.env.QUESTION_SHOTS+'/priority-'+view+'-'+width
+   await p.locator('#office').screenshot({path:path+'.png'})
+   await p.locator('#systemHealth').screenshot({path:path+'-system.png'})
+ }
+ await primary.first().click()
+ assert.ok(await p.locator('#actions').evaluate(n=>Math.abs(n.getBoundingClientRect().top)<24))
+ await p.locator('#flow').evaluate(n=>n.open=false)
+ await primary.last().click()
+ assert.ok(await p.locator('#flow').evaluate(n=>n.open&&n.getBoundingClientRect().top<innerHeight))
+ for(const id of ['loops','auto']){
+   const el=p.locator('#systemHealth #'+id)
+   await el.locator('summary').click()
+   assert.ok(await el.evaluate(n=>n.open))
+ }
  await p.locator('#qjump').click()
  assert.equal(new URL(p.url()).hash,'#extraQuestions')
  assert.equal(calls,1)
@@ -72,11 +99,13 @@ for(const [view,width] of [['pc',1280],['pc',390],['phone',390]])test(view+' 追
  await p.getByText(/追加の質問は取得できません/).waitFor()
  assert.match(await p.locator('#actionList').innerText(),/PR 25/)
  assert.equal(await p.locator('#qcount').innerText(),'前回の結果')
+ assert.match(await p.locator('#metrics #qjump').innerText(),/未確認/)
  enabled=false
  await p.reload()
  await p.locator('#actionList button').waitFor()
  assert.equal(calls,3)
  assert.equal(await p.locator('#qjump').isVisible(),false)
+ assert.equal(await primary.count(),2)
  assert.equal(await p.locator('#extraQuestions').isVisible(),false)
  assert.deepEqual(errors,[])
  }finally{await browser.close()}

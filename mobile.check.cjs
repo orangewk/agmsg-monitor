@@ -8,6 +8,7 @@ test('mobile requests, undo, status failures and layout',async()=>{
  const p=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true})
  const errors=[]
  p.on('pageerror',e=>errors.push(e.message))
+ const decisionCounts=async()=>(await p.locator('#decisions b').allTextContents()).join('/')
  const at=Date.now(),team='orchard',url='https://github.com/example/demo/pull/42'
  const g={at,team,members:[{name:'mika',types:['Codex']}],messages:[],flags:[],unread:0}
  const seat={name:'mika',team,label:'Codex',chat:'codex://threads/00000000-0000-0000-0000-000000000000',state:'addressable',inboxScan:{decisions:{pending:{reason:'マージの判断',at:at-600000,refs:[url]},last:{reason:'配備・公開の判断',at:at-1600000,reply:at-700000,action:at-693000,refs:['PR #4']}}}}
@@ -31,7 +32,7 @@ test('mobile requests, undo, status failures and layout',async()=>{
  assert.equal(await p.locator('#team option[value="orchard"]').textContent(),'Orchard・共通連絡')
  assert.equal(await p.locator('#detailTab').textContent(),'Orchard・共通連絡 の地図')
  assert.match(await p.locator('#actionList').innerText(),/Orchard・共通連絡/)
- assert.equal(await p.locator('#decisions').textContent(),'1/1')
+ assert.equal(await decisionCounts(),'1/1')
  assert.equal(await p.locator('#actionList .chatLink').count(),2)
  assert.equal(await p.locator('#actionList a[href] .message').count(),1)
  assert.equal(await p.locator('#actionList a[href] b.warn').count(),1)
@@ -53,13 +54,13 @@ test('mobile requests, undo, status failures and layout',async()=>{
  assert(await p.evaluate(()=>document.documentElement.scrollWidth<=390))
  await p.locator('#actionList button').click()
  await p.locator('#actionList button').waitFor({state:'detached'})
- assert.equal(await p.locator('#decisions').textContent(),'0/1')
+ assert.equal(await decisionCounts(),'0/1')
  await p.locator('#calls summary').first().click()
  await p.locator('#archiveCount').click()
  assert.equal(await p.locator('#archive .chatLink').getAttribute('href'),seat.chat)
  await p.locator('#archive button').click()
  await p.locator('#actionList button').waitFor()
- assert.equal(await p.locator('#decisions').textContent(),'1/1')
+ assert.equal(await decisionCounts(),'1/1')
  await p.evaluate(()=>{
    calls[0].evidence={at:Date.now(),reply:Date.now()-8000,action:Date.now()-7000,refs:['PR #25']}
    snapshot.daemon.seats[0].inboxScan.decisions.blocks=[
@@ -69,7 +70,7 @@ test('mobile requests, undo, status failures and layout',async()=>{
    snapshot.daemon.seats.push({name:'partial',team:'orchard',label:'Codex',inboxScan:{partial:true,decisions:{}}},{name:'offline',team:'orchard',label:'Claude Code',routeIssue:'pipe_missing'})
    showCalls()
  })
- assert.equal(await p.locator('#decisions').textContent(),'0/1*')
+ assert.equal(await decisionCounts(),'0/1*')
  assert.match(await p.locator('#coverageTitle').textContent(),/登録 3 · 読取 1 · 一部 1 · 取得不可 1 · 対象外のCodex 3/)
  assert.match(await p.locator('#coverage').textContent(),/offline（通知先が消失）/)
  assert.equal(await p.locator('#coverage').count(),1)
@@ -108,24 +109,24 @@ test('mobile requests, undo, status failures and layout',async()=>{
  assert.equal(await p.locator('#actionList a .message').count(),0)
  await p.evaluate(()=>{snapshot.daemon.seats.pop();showCalls()})
  await p.evaluate(()=>readCalls())
- assert.match(await p.locator('#decisions').textContent(),/^3\/1/)
+ assert.match(await decisionCounts(),/^3\/1/)
  data['/calls']={items:[],failed:[team],missing:[]}
  await p.evaluate(()=>readCalls())
  assert.match(await p.locator('#callStatus').textContent(),/取得失敗/)
- assert.match(await p.locator('#decisions').textContent(),/^3\/1\*/)
+ assert.match(await decisionCounts(),/^3\/1\*/)
  data['/calls']={items:[],failed:[],missing:[team]}
  await p.evaluate(()=>readCalls())
  assert.match(await p.locator('#callStatus').textContent(),/未登録/)
- assert.match(await p.locator('#decisions').textContent(),/^—\/1/)
+ assert.match(await decisionCounts(),/^—\/1/)
  await p.evaluate(()=>{snapshot.teams.push('unavailable')})
  data['/calls']={items:[],failed:['unavailable'],missing:[]}
  await p.evaluate(()=>readCalls())
- assert.match(await p.locator('#decisions').textContent(),/^—\/1\*/)
+ assert.match(await decisionCounts(),/^—\/1\*/)
  assert.match(await p.locator('#actionCount').textContent(),/依頼 —/)
  await p.evaluate(()=>{snapshot.teams.pop();snapshot.daemon.seats[0].inboxScan.decisions.pending=undefined;showDecisions()})
- assert.equal(await p.locator('#decisions').textContent(),'—/0*')
+ assert.equal(await decisionCounts(),'—/0*')
  await p.evaluate(()=>{snapshot.daemon.seats[0].inboxScan.partial=true;showDecisions()})
- assert.equal(await p.locator('#decisions').textContent(),'—/—*')
+ assert.equal(await decisionCounts(),'—/—*')
  delete data['/calls']
  await p.evaluate(()=>readCalls())
  assert.match(await p.locator('#actionStatus').textContent(),/取得できません/)

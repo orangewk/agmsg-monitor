@@ -99,13 +99,29 @@ footer{margin:20px 0}
 @keyframes signal{from{transform:scale(.9);opacity:1}to{transform:scale(1.38);opacity:.12}}
 #office{margin:16px 0}
 #office h2{margin:0;font-size:20px;letter-spacing:.04em}
-#metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:10px}
-#metrics button{background:#182431;text-align:left;padding:10px 12px;border-radius:12px;border-top:2px solid currentColor;font-size:13px;line-height:1.4}
-#metrics b{display:block;font:600 27px/1.3 Consolas,monospace}
-#metrics button:nth-child(1){color:#ffb3a2}
-#metrics button:nth-child(2){color:#ffd193}
-#metrics button:nth-child(3){color:#c9b5ff}
-#metrics button:nth-child(4){color:#78e6c6}
+#metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
+#metrics .priority{--accent:#8cebd2;--edge:#35665f;--surface:#142d30;display:flex;flex-direction:column;min-width:0;border:1px solid var(--edge);border-radius:14px;background:var(--surface);color:var(--accent);padding:0;text-align:left}
+#metrics .stalls{--accent:#ffcf90;--edge:#72583b;--surface:#302820}
+#metrics .inquiries button{background:transparent;border:0;padding:0;color:inherit;text-align:left;flex:1;border-radius:14px}
+#metrics button:hover,#qjump:hover{background-color:#ffffff09}
+#metrics .metricBody{display:flex;flex-direction:column;gap:8px;padding:14px 18px;flex:1;width:100%}
+.metricHeading{display:flex;align-items:center;justify-content:space-between;gap:3px;font-size:17px;font-weight:650}
+.metricHeading::after{content:"↓";font-weight:400}
+.metricCounts{display:flex;align-items:baseline;gap:18px;color:#e8edf5;font-size:14px;flex-wrap:wrap;row-gap:2px}
+.metricCounts span{white-space:nowrap}
+.metricCounts b{font:600 28px/1.2 Consolas,monospace;color:var(--accent);vertical-align:baseline}
+#metrics .metricNote{display:flex;align-items:center;min-height:44px;box-sizing:border-box;border-top:1px solid var(--edge);padding:8px 18px;width:100%;font-size:14px;line-height:1.45}
+#metrics .stalls .metricNote{color:#e3cfb7}
+#metrics #qjump[hidden]{display:none}
+#qjump{color:var(--accent);text-underline-offset:4px}
+#qjump:focus-visible{outline:2px solid currentColor;outline-offset:-3px}
+#actions,#flow{scroll-margin-top:12px}
+#systemHealth{margin:20px 0 16px}
+#systemHealth h2{color:#c3cedc;font-size:15px;margin:0 0 8px}
+#systemHealth details{margin-bottom:7px}
+#systemHealth summary{font-size:14px}
+#systemHealth summary span{font-weight:400;margin-left:8px}
+#systemHealth #auto summary,#systemHealth #loops:not(.active) summary{color:#c3cedc}
 #flow,#auto{margin:0 0 14px;border:1px solid #394453;border-radius:13px;background:#18212d;padding:0 14px}
 #flow summary,#auto summary{font-weight:bold;padding:12px 0;cursor:pointer}
 #flow.active{border-color:#cf9554}
@@ -133,9 +149,12 @@ footer{margin:20px 0}
 #atAGlance{margin-top:7px;display:block}
 summary:focus-visible,button:focus-visible{outline:2px solid #98eeda}
 @media(max-width:600px){
-  #metrics{gap:5px}
-  #metrics button{font-size:12px;padding:9px 5px;text-align:center}
-  #metrics b{font-size:23px}
+  #metrics{gap:8px}
+  #metrics .metricBody{padding:11px 10px;gap:7px}
+  #metrics .metricNote{padding:7px 10px;font-size:12px}
+  .metricHeading{font-size:15px}
+  .metricCounts{font-size:12px;column-gap:10px}
+  .metricCounts b{font-size:23px}
   header{gap:7px}
   header strong{font-size:20px}
   #team{max-width:44%}
@@ -160,7 +179,6 @@ summary:focus-visible,button:focus-visible{outline:2px solid #98eeda}
 .workLink[aria-disabled] .jump{font-size:0}
 .workLink[aria-disabled] .jump::after{content:'会話の接続先を更新 ↻';font-size:14px}
 #history .chatLink{min-width:0;white-space:normal;padding:0 3px;margin:0;font-size:13px}
-#qjump:not([hidden]){display:inline-block;color:#add8ff;padding:8px 0;text-underline-offset:4px}
 #extraQuestions{scroll-margin-top:12px;margin:12px 0;padding:12px 14px;border:1px solid #35516a;border-radius:10px;background:#111f30;overflow-wrap:anywhere}
 #extraQuestions[hidden]{display:none}
 #extraQuestions .qtag{font-size:12px;color:#adcefa;background:#233e5b;padding:2px 7px;border-radius:5px}
@@ -179,20 +197,31 @@ summary:focus-visible,button:focus-visible{outline:2px solid #98eeda}
 <div id="office">
 <div class="row"><h2>全社の状況</h2><small id="scope">全チームを確認中</small></div>
 <div id="metrics">
-<button data-panel="actions">依頼 / 推定<b id="decisions">…</b></button>
-<button data-panel="flow">詰まり候補<b id="stuck">…</b></button>
-<button data-panel="loops">異常候補<b id="issues">…</b></button>
-<button data-panel="auto">自動集約<b id="batches">…</b></button>
+<div class="priority inquiries">
+<button data-panel="actions" aria-controls="actions">
+<span class="metricBody">
+<span class="metricHeading">自分への質問</span>
+<span class="metricCounts" id="decisions"><span>依頼 <b id="explicitCount">…</b></span><span>推定 <b id="estimatedCount">…</b></span></span>
+</span>
+</button>
+<a class="metricNote" href="#extraQuestions" id="qjump" hidden></a>
+</div>
+<button class="priority stalls" data-panel="flow" aria-controls="flow">
+<span class="metricBody">
+<span class="metricHeading">仕事の詰まり</span>
+<span class="metricCounts"><span><b id="stuck">…</b> 件の候補</span></span>
+</span>
+<span class="metricNote">15分以上の未読・返信待ち</span>
+</button>
 </div>
 <small id="atAGlance"></small>
-<a href="#extraQuestions" id="qjump" hidden></a>
 <div id="activity" hidden>
 <small>チームの交信　直近24時間・右が最新</small>
 <div id="activityTeams"></div>
 </div>
 </div>
 <section id="actions">
-<div class="row"><h2>あなたが動かせる仕事</h2><small class="push" id="actionCount">確認中</small></div>
+<div class="row"><h2>自分への質問・依頼</h2><small class="push" id="actionCount">確認中</small></div>
 <small>依頼の本文をタップすると、現在の担当者の会話が開きます。</small>
 <div id="actionList"></div>
 <div id="extraQuestions" hidden>
@@ -226,17 +255,21 @@ summary:focus-visible,button:focus-visible{outline:2px solid #98eeda}
 <small id="flowStatus" role="status"></small>
 <small>未読は宛先ごとにまとめ、最も古い未読が15分以上なら表示します。双方に未読がある場合は1組にまとめます。返信待ちは直近100通以内の依頼や質問に15分以上、相手から連絡がない場合です。別の場所での返信は分かりません。</small>
 </details>
+<div id="systemHealth">
+<h2>システムの稼働状況</h2>
 <details id="loops">
-<summary id="loopTitle">空振りループを確認中</summary>
+<summary>異常候補<span id="issues">確認中</span></summary>
+<small id="loopTitle"></small>
 <div id="loopList"></div>
 <div id="repeatList"></div>
 <small id="loopCoverage"></small>
 <small>空振りは直近24時間・各会話の読み取り範囲で、通知後の受信箱が3回連続で空だった場合です。同文の反復は15分以内に同じ相手へ同じ内容を3回送った場合です。</small>
 </details>
 <details id="auto">
-<summary id="autoTitle">通知の自動集約を確認中</summary>
+<summary>自動集約<span id="autoTitle">確認中</span></summary>
 <div id="guardList"></div>
 </details>
+</div>
 <details id="chats">
 <summary id="chatCount">会話を開く</summary>
 <small>全チームの現在の配信先です。会話を開いても「対応済み」にはなりません。</small>
@@ -729,8 +762,7 @@ function showLoops(service){
   const running=service?.text?.startsWith('agmsgd is running')&&guards.length>0
   const status=running?'通知の集約 '+(holding.length?'処理中 '+holding.length+' 件':'有効')+' · 起動後 '+batches+' 回':'通知の集約状態を確認できません'
   const guardList=byId('guardList')
-  byId('batches').textContent=running?batches:'—'
-  byId('autoTitle').textContent=running?'自動集約 ON　'+batches+' 回'+(holding.length?' · 集約中 '+holding.length+' 件':''):'自動集約の状態を確認できません'
+  byId('autoTitle').textContent=running?'起動後 '+batches+' 回'+(holding.length?' · 集約中 '+holding.length+' 件':''):'未確認'
   guardList.replaceChildren(el('small',status,running?'good':'warn'))
   for(const s of guards.filter(s=>s.inboxGuard.count)){
     const g=s.inboxGuard
@@ -751,7 +783,7 @@ function showLoops(service){
   const gaps=seats.filter(s=>s.inboxScan?.gaps)
   const pending=seats.filter(s=>s.inboxScan?.running)
   const uncertain=gaps.length||partial||read<seats.length||flowError||!flowData||flowData.groups.some(g=>!g.messages)
-  byId('issues').textContent=!read&&!flowData?'—':(hits.length+repeats.length)+(uncertain?'*':'')
+  byId('issues').textContent=!read&&!flowData?'未確認':(hits.length+repeats.length)+' 件'+(uncertain?' · 一部未確認':'')
   byId('loopCoverage').textContent='Codex / Claude Code　記録取得 '+read+' / '+seats.length+' 件'+(partial?'（一部判定できない記録あり '+partial+' 件）':'')
   byId('loopCoverage').textContent+=(gaps.length?'。直近24時間の受信箱確認で結果不明　'+gaps.map(s=>s.name+' '+s.inboxScan.gaps+'件').join('、'):'')+
     (pending.length?'。結果待ち　'+pending.map(s=>s.name).join('、'):'')
@@ -1148,7 +1180,8 @@ function showDecisions(){
   const explicit=requests.length||(callsLoaded&&callsCovered&&!callPartial?0:'—')
   const estimated=inferred.length||(partial?'—':0)
   const mark=partial||callPartial||!callsLoaded?'*':''
-  byId('decisions').textContent=explicit+'/'+estimated+mark
+  byId('explicitCount').textContent=explicit
+  byId('estimatedCount').textContent=estimated+mark
   byId('actionCount').textContent='依頼 '+explicit+' · 推定 '+estimated
   byId('actionStatus').textContent='会話 '+visible.length+'/'+seats.length+' 件を取得'+(partial?'（一部未確認）':'')+
     (callsFailed?' · 直接の依頼を取得できません'+(callsLoaded?'（前回分）':''):!callsLoaded?' · 直接の依頼を確認中':callPartial?' · 直接の依頼に未確認あり':'')+
@@ -1266,7 +1299,7 @@ async function loadQuestions(){
   byId('extraQuestions').hidden=false
   const jump=byId('qjump')
   jump.hidden=false
-  jump.textContent='ほかの会話の質問を確認中…'
+  jump.textContent='追加候補を確認中…'
   const status=byId('qstatus'),count=byId('qcount'),list=byId('qrows')
   count.textContent=list.childElementCount?'前回の結果':''
   status.className=''
@@ -1304,7 +1337,7 @@ async function loadQuestions(){
     list.replaceChildren(...items)
     const incomplete=s.failed+s.partial+s.limited+s.unavailable
     count.textContent='追加候補 '+rows.length+' 会話'
-    jump.textContent='ほかの会話の質問候補　'+rows.length+' 会話'+(incomplete?'（一部未確認）':'')+' ↓'
+    jump.textContent='追加候補　'+rows.length+' 会話'+(incomplete?'（一部未確認）':'')+' ↓'
     status.textContent=timestamp(at).replace('\n',' ')+' 時点 · 過去24時間 · 対象 '+s.total+' ／ 対話あり '+s.read+' ／ 対話未確認 '+s.skipped+' · 手動更新'
     status.textContent+='。直近2回のやり取りと、それ以前の一次判定候補を確認。'
     if(incomplete){
@@ -1315,7 +1348,7 @@ async function loadQuestions(){
     else if(rows.some(row=>row.kind==='Claude'))list.append(el('small','Claudeは元のプロジェクトで再開コマンドを実行できます。'))
   }catch{
     status.className='warn'
-    jump.textContent='ほかの会話の質問は未確認 ↓'
+    jump.textContent='追加候補は未確認 ↓'
     status.textContent='追加の質問は取得できませんでした。上部の「更新」で再確認できます。'
   }finally{discoveringQuestions=false}
 }
