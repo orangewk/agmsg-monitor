@@ -30,6 +30,7 @@ test('mobile requests, undo, status failures and layout',async()=>{
  assert.ok(await banner.isHidden())
  assert.equal(await p.locator('#team option[value="orchard"]').textContent(),'Orchard・共通連絡')
  assert.equal(await p.locator('#detailTab').textContent(),'Orchard・共通連絡 の地図')
+ assert.match(await p.locator('#actionList').innerText(),/example\/demo PR #42 · マージするか/)
  assert.match(await p.locator('#actionList').innerText(),/Orchard・共通連絡/)
  assert.equal(await p.locator('#decisions').textContent(),'1/1')
  assert.equal(await p.locator('#actionList .chatLink').count(),2)
@@ -145,7 +146,7 @@ test('mobile requests, undo, status failures and layout',async()=>{
    flowError=false
  })
  await p.evaluate(()=>readCalls())
- assert.equal(await p.locator('#activityTeams button').count(),2)
+ assert.equal(await p.locator('#activityTeams button').count(),3)
  assert.match(await p.locator('#activityTeams').innerText(),/0通/)
  assert.match(await p.locator('#activityTeams').innerText(),/100通以上/)
  assert.equal(await p.locator('#activityTeams .activityBar').count(),24)
@@ -155,6 +156,23 @@ test('mobile requests, undo, status failures and layout',async()=>{
  assert.match(await p.locator('#activityTeams').innerText(),/取得不可/)
  await p.evaluate(()=>{flowError=true;showFlow()})
  assert.doesNotMatch(await p.locator('#activityTeams').innerText(),/100通以上/)
+ await p.evaluate(()=>{
+   flowError=false
+   const g=flowData.groups[0]
+   g.messages=[1,2,3].map(h=>({at:g.at-h*3600000}))
+   g.flags=Array.from({length:9},(_,i)=>({kind:'unread',count:1,from:'x',to:'a'+i,active:i>=6,at:g.at-3600000}))
+   showFlow()
+ })
+ assert.match(await p.locator('#flowTitle').textContent(),/詰まり候補 6 件/)
+ assert.match(await p.locator('#extraTitle').textContent(),/残り 3 件/)
+ assert.equal(await p.locator('#activeFlags .flagRow').count(),3)
+ assert.match(await p.locator('#activityTeams').innerText(),/比較不可/)
+ assert.match(await p.locator('#activityTeams').innerText(),/減少.*2 → 1通/)
+ await p.setViewportSize({width:1440,height:900})
+ assert(await p.evaluate(()=>document.documentElement.scrollWidth<=1440))
+ await p.selectOption('#team','orchard')
+ await p.locator('#detail').waitFor({state:'visible'})
+ assert(await p.evaluate(()=>document.querySelector('#atlasNav').getBoundingClientRect().top<innerHeight))
  console.log('failure and request classification OK')
  console.log('mobile: explicit + inferred, PR links, timing, overflow, done/undo OK')
  }finally{await browser.close()}

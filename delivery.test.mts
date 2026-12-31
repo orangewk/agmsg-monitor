@@ -1,8 +1,24 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {basename} from 'node:path'
-import {deliveryWarnings} from './delivery.mts'
+import { createHash } from 'node:crypto'
+import {diagnostics,deliveryWarnings} from './delivery.mts'
 
+test('only reviewed files with unchanged contents move to history',async()=>{
+  const path='scripts/lib/example.sh'
+  const timeout={at:'2026-12-25T14:06:54Z',seat:'["team","example"]'}
+  const data={install_verify_warning:{current:true,problems:[{kind:'digest_mismatch',path}]},poll_timeout:timeout}
+  const hash=createHash('sha256').update('known').digest('hex')
+  const report=await diagnostics(data,'.',{[path]:hash},Date.parse('2026-12-31T00:00:00Z'),async()=>Buffer.from('known'))
+  assert.deepEqual(report.warnings,[])
+  assert.match(report.history.join(' '),/1 ファイル.*12\/25 23:06.*team \/ example/)
+  for(const content of ['different',null]){
+    const changed=await diagnostics(data,'.',{[path]:hash},Date.parse('2026-12-31T00:00:00Z'),async()=>{if(!content)throw Error();return Buffer.from(content)})
+    assert.equal(changed.warnings.length,1)
+  }
+  assert.equal((await diagnostics(data,'.',{},Date.parse('2026-12-31T00:00:00Z'))).warnings.length,1)
+  assert.equal((await diagnostics({poll_timeout:{at:'bad',seat:''}},'.',{})).warnings.length,1)
+})
 const now=Date.parse('2026-12-31T00:40:00Z')
 const at=new Date(now).toISOString()
 const key='agmsgd.seat.orchard-mika-abcdef12'
