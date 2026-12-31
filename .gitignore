@@ -46,6 +46,8 @@
 !addon.check.cjs
 !agmsg-addon-check.cjs
 !bridge.mts
+!delivery.mts
+!delivery.test.mts
 !bridge.test.mts
 !overview.check.cjs
 !app-panes/overview/

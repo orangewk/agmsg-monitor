@@ -14,9 +14,20 @@ test('mobile requests, undo, status failures and layout',async()=>{
  const data={'/snapshot':{...g,teams:[team],teamLabels:{orchard:'Orchard・共通連絡'},serverAt:at,daemon:{checkedAt:at,text:'agmsgd is running',seats:[seat],warnings:[],pending:[],expired:[]}},'/flow':{at,groups:[g]},'/calls':{items:[{key:'test',team,from:'mika',at:new Date(at-300000).toISOString(),body:'【承認】PR 25 を公開してよいですか？'}],failed:[],missing:[]}}
  await p.route('**/*',r=>{let path=new URL(r.request().url()).pathname
  return path==='/'?r.fulfill({contentType:'text/html; charset=utf-8',body:fs.readFileSync('index.html','utf8').replaceAll('__RECIPIENT__','operator')}):path.startsWith('/calls/')?r.fulfill({status:204}):data[path]?r.fulfill({json:data[path]}):r.abort()})
+ const delivery=data['/snapshot'].daemon.delivery={items:[{team:'orchard',name:'mika',kind:'missing',since:Date.parse('2026-12-30T23:20:37Z')}]}
  await p.goto('https://demo.invalid/')
  p.setDefaultTimeout(3000)
  await p.locator('#actionList button').waitFor()
+ const banner=p.locator('#delivery')
+ assert.match(await banner.innerText(),/orchard \/ mika.*未登録.*12\/31 08:20/)
+ assert.ok(await banner.evaluate(el=>el.scrollWidth<=el.clientWidth))
+ delivery.items=[]
+ delivery.incomplete=true
+ await p.evaluate(()=>refresh())
+ assert.match(await banner.innerText(),/配送警告を確認できません/)
+ delivery.incomplete=false
+ await p.evaluate(()=>refresh())
+ assert.ok(await banner.isHidden())
  assert.equal(await p.locator('#team option[value="orchard"]').textContent(),'Orchard・共通連絡')
  assert.equal(await p.locator('#detailTab').textContent(),'Orchard・共通連絡 の地図')
  assert.match(await p.locator('#actionList').innerText(),/Orchard・共通連絡/)
