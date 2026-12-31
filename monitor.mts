@@ -1,4 +1,4 @@
-import {deliveryWarnings} from './delivery.mts'
+import {deliveryWarnings,diagnostics} from './delivery.mts'
 import {bridge} from './bridge.mts'
 import { isIPv4 } from 'node:net'
 import { createServer, type RequestListener } from 'node:http'
@@ -26,6 +26,13 @@ const port = 19580
 const page = readFileSync(new URL('./index.html', import.meta.url),'utf8').replaceAll('__RECIPIENT__', recipient)
 const core=settings.core??(existsSync(join(homedir(),'.agents','skills','agmsg195','scripts','api.sh'))?'agmsg195':'agmsg')
 if(core!=='agmsg195'&&core!=='agmsg') throw Error('Unknown agmsg core')
+const reviewedFile=new URL('./reviewed.local.json',import.meta.url)
+let reviewed:Record<string,string>={}
+try{
+  const record=JSON.parse(readFileSync(reviewedFile,'utf8'))
+  if(record.core===core&&record.version===readFileSync(join(homedir(),'.agents','skills',core,'VERSION'),'utf8').trim()&&record.hashes)
+    reviewed=record.hashes
+}catch{ /* No local record: report all differences. */ }
 const scripts = '~/.agents/skills/'+core+'/scripts/'
 const bash = 'C:/Program Files/Git/bin/bash.exe'
 
@@ -141,10 +148,10 @@ async function status() {
   }
   const unseen=unseenThreads(seats.map(s=>s.chat))
   if(!latestSeats||latestSeats.checkedAt<checkedAt) latestSeats={checkedAt,seats}
-  if (data.install_verify_warning) warnings.push('インストール状態に警告があります')
-  if (data.poll_timeout) warnings.push('状態取得のタイムアウトを検出')
+  const record=await diagnostics(data,join(homedir(),'.agents','skills',core),reviewed)
+  warnings.push(...record.warnings)
   return {
-    checkedAt, unseen, text: data.text, seats, warnings,
+    checkedAt, unseen, text: data.text, seats, warnings, history:record.history,
     expired: data.codex_expired?.map((item: {seat: string, created_at: string}) =>
       ({ ...destination(item.seat), at: item.created_at })) ?? null,
     pending: data.codex_pending?.map((item: {seat: string, created_at: string}) =>
