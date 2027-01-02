@@ -6,7 +6,7 @@ import {syncBuiltinESMExports} from 'node:module'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath, pathToFileURL} from 'node:url'
-import {summary, busData, busSummary, busCalls, pcCalls} from './agmsg-monitor/check.mts'
+import {summary, busData, busSummary, busCalls, pcCalls, callOf, subjectOf} from './agmsg-monitor/check.mts'
 
 const flag = {kind:'reply', from:'a', to:'b', at:'2026-01-01T00:00:00Z', count:1}
 const data = {at:0, groups:[
@@ -155,14 +155,46 @@ test('asks to a person keep only tag, refs and timing', () => {
   const out = pcCalls(data, now)
   assert.ok(!JSON.stringify(out).includes('private'))
   assert.deepEqual(out.calls, [
-    {team:'two', from:'g', at:'2026-01-01T00:00:00.000Z', tag:'相談', refs:[], key:'k7', maybe_answered:false},
-    {team:'one', from:'a', at:'2026-01-07T00:00:00.000Z', tag:'承認', refs:['PR #42'], key:'k1', maybe_answered:false},
-    {team:'two', from:'e', at:'2026-01-07T03:00:00.000Z', tag:'?', refs:[], key:'k5', maybe_answered:true},
+    {team:'two', from:'g', at:'2026-01-01T00:00:00.000Z', tag:'相談', subject:null, refs:[], key:'k7', maybe_answered:false},
+    {team:'one', from:'a', at:'2026-01-07T00:00:00.000Z', tag:'承認', subject:null, refs:['PR #42'], key:'k1', maybe_answered:false},
+    {team:'two', from:'e', at:'2026-01-07T03:00:00.000Z', tag:'?', subject:null, refs:[], key:'k5', maybe_answered:true},
     // Slightly ahead of now, with text after the time: listed, and only the time is kept.
-    {team:'two', from:'j', at:new Date('2026-01-08 00:00:05').toISOString(), tag:'確認',
+    {team:'two', from:'j', at:new Date('2026-01-08 00:00:05').toISOString(), tag:'確認', subject:null,
       refs:[1, 2, 3].map(n => `https://github.com/o/r/pull/${n}`), key:'k10', maybe_answered:false}
   ])
   assert.deepEqual(out.missing, ['quiet'])
+})
+
+test('an ask shows only the subject its sender marked', t => {
+  const at = '2026-01-01T00:00:00Z'
+  const call = callOf('t', 'a', at, '【判断】件名: PR #42 のマージ\nprivate body', 'k')
+  assert.deepEqual([call?.subject, call?.refs], ['PR #42 のマージ', ['PR #42']])
+  assert.ok(!JSON.stringify(call).includes('private'))
+  assert.equal(subjectOf('【承認】　件名：配備の時刻\r\nprivate'), '配備の時刻')
+  assert.equal(subjectOf('【質問】件名: ' + 'あ'.repeat(40)), 'あ'.repeat(40))
+  assert.equal(subjectOf('【相談】件名: orangewk/agmsg-monitor#42 の件'), 'orangewk/agmsg-monitor#42 の件')
+  assert.equal(subjectOf('【判断】件名: ＡＰＩ①の確認'), 'ＡＰＩ①の確認') // left as written
+  assert.equal(subjectOf('【判断】件名: ' + '㍿'.repeat(11)), '㍿'.repeat(11))
+  for (const plain of ['task-list の data 更新', 'Bearer 認証の確認', 'Bearer token の更新', 'data: 更新確認', 'file: 名前の変更', 'mailto: の扱い', 'SK-II の件', 'v1.9.6/v1.9.5 の比較'])
+    assert.equal(subjectOf('【判断】件名: ' + plain), plain)
+  // Both sources carry it.
+  const ask = {key:'k', team:'t', from:'a', at, body:'【判断】件名: 配備確認\nprivate'}
+  assert.equal(pcCalls({items:[ask]}, Date.parse(at)).calls[0].subject, '配備確認')
+  const dir = mkdtempSync(join(tmpdir(), 'bus-'))
+  t.after(() => rmSync(dir, {recursive: true, force: true}))
+  mkdirSync(join(dir, 'events', 't'), {recursive: true})
+  writeFileSync(join(dir, 'events', 't', 'x.202601.jsonl'),
+    JSON.stringify({type:'message_sent', id:'1', from:'a', to:'orange', body:ask.body, created_at:at}) + '\n')
+  assert.equal(busCalls(dir, 'orange', Date.parse(at)).calls[0].subject, '配備確認')
+  for (const text of [
+    '\n【判断】件名: private', '【判断】件名: \u2028private', '【判断】件名: data:text/plain,hello', '【判断】件名: 利用者@例え.テスト',
+    '【判断】件名: file:C:/draft.txt', '【判断】件名: file:/tmp/x', '【判断】件名: mailto:?subject=internal', '【判断】件名: javascript:void(0)',
+    '【判断】件名: Bearer abc123XYZ', '【判断】件名: sk-abc123',
+    '【判断】private', '【判断】private 件名: x', '【判断】\n件名: private', '件名: private', '【報告】件名: private',
+    '【判断】件名:', '【判断】件名: \nprivate', '【判断】件名: ' + 'あ'.repeat(41),
+    '【判断】件名: https://claude.ai/code/private', '【判断】件名: ｈｔｔｐｓ：／／example.com', '【判断】件名: claude.ai/code/private',
+    '【判断】件名: www.example.com', '【判断】件名: a@example.com に送る', '【判断】件名: ghp_' + 'a1'.repeat(16), '【判断】件名: x\u202ey'
+  ]) assert.equal(subjectOf(text), null, JSON.stringify(text))
 })
 
 test('a cloned bus resolves an ask only by an explicit reply', t => {
