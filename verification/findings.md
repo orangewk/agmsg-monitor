@@ -108,3 +108,9 @@ fn replace(asked: bool, auto_event: bool, prior: bool, answered: bool, task: boo
 
 fn main() -> u8 { if replace(true,true,true,true,true,true) { 0 } else { 1 } }
 ```
+
+## 2027-01-02 Codex の追加通知の集約
+
+6通を2回で読む事例で、旧設定は5通知のうち3回が空振り。Codex の上限を15分に延ばし、同じ時系列の合成試験で2通知、空振り0回を確認した。Claude Code は3分のまま。通知の取り消しや単独の通知消失の復旧は対象外。再起動で集約状態は失われる。
+
+クラウドの Rattle 3237c149 で、既読・宛先・経過時間の判定を検査した。初回は起動関数の不足で未判定。空の main を足した版は合格し、5つの変更例は send の証明で失敗した。時間の測定と実際の受信はモデルの前提。回帰試験は node --test wake.test.mts で実行する。

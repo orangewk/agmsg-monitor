@@ -1,0 +1,15 @@
+#![total]
+fn send(fresh: bool, same: bool, older: bool, codex: bool, before3: bool, before15: bool) -> bool
+    ensures { fresh ≡ false → result ≡ false }
+    ensures { fresh ≡ true → same ≡ false → result ≡ true }
+    ensures { fresh ≡ true → older ≡ false → result ≡ true }
+    ensures { codex ≡ true → same ≡ true → older ≡ true → before15 ≡ true → result ≡ false }
+    ensures { fresh ≡ true → codex ≡ true → before15 ≡ false → result ≡ true }
+    ensures { codex ≡ false → same ≡ true → older ≡ true → before3 ≡ true → result ≡ false }
+    ensures { fresh ≡ true → codex ≡ false → before3 ≡ false → result ≡ true }
+{
+    let within = (codex && before15) || (!codex && before3);
+    fresh && !(same && older && within)
+}
+
+fn main() {}

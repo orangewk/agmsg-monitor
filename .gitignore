@@ -48,6 +48,10 @@
 !bridge.mts
 !delivery.mts
 !delivery.test.mts
+!wake.test.mts
+!verification/wake/
+!verification/wake/main.rt
+!verification/wake/check.sh
 !bridge.test.mts
 !overview.check.cjs
 !app-panes/overview/
