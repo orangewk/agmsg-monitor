@@ -6,6 +6,7 @@
 // A repeat looks for the batch's marker on the pull request first, so it does not post twice.
 // During the quiet hours nothing is posted; what arrived then becomes one comment when they end.
 // A store or a team that cannot be read is left behind on its own, and the others go on.
+// An ask whose team the list could not read is kept in left, and is announced once the list can show it.
 // One gap remains: a comment GitHub accepted but still does not list 10 minutes later is posted again.
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -18,8 +19,9 @@ import { pathToFileURL } from 'node:url'
 import { callOf, pcCalls } from './agmsg-monitor/check.mts'
 
 type Cursors = Record<string, number>
-type Batch = {id: string, to: Cursors, count: number, tried: number}
-export type State = {cursors: Cursors, batch: Batch | null, lastWake: number}
+type Ask = {id: string, team: string, key: string}
+type Batch = {id: string, to: Cursors, left: Ask[], count: number, tried: number}
+export type State = {cursors: Cursors, left: Ask[], batch: Batch | null, lastWake: number}
 type Listed = {key: string, team: string}
 type List = {at: string, failed: string[], calls: Listed[]}
 export type Quiet = [from: number, to: number] // local hours, such as 22 and 8
@@ -46,7 +48,7 @@ function stores(root: string): string[] {
 // A store that cannot be read goes to failed and gets no new cursor, so its asks are found once it can be read.
 export function scan(root: string, recipient: string, cursors: Cursors) {
   const to: Cursors = {}
-  const ids: string[] = []
+  const asks: Ask[] = []
   const failed: string[] = []
   for (const name of stores(root)) {
     let db: DatabaseSync | undefined
@@ -57,20 +59,23 @@ export function scan(root: string, recipient: string, cursors: Cursors) {
       const from = cursors[name] ?? 0
       const rows = from >= end ? [] : db.prepare(`SELECT id, team, from_agent, at, body FROM events
         WHERE type = 'message_sent' AND to_agent = ? AND seq > ? AND seq <= ? ORDER BY seq`).all(recipient, from, end)
-      const asks = rows.filter(row => row.from_agent !== recipient &&
-        callOf(String(row.team), String(row.from_agent), String(row.at), row.body, ''))
-      ids.push(...asks.map(row => String(row.id)))
+      for (const row of rows) {
+        const [id, team, from, at] = [row.id, row.team, row.from_agent, row.at].map(String)
+        // The same key as the monitor gives the ask in the list.
+        const key = createHash('sha256').update(JSON.stringify([team, id, at, from])).digest('hex')
+        if (from !== recipient && callOf(team, from, at, row.body, key)) asks.push({id, team, key})
+      }
       to[name] = end
     } catch { failed.push(name) } finally { db?.close() }
   }
-  return {to, ids, failed}
+  return {to, asks, failed}
 }
 
 export function loadState(path: string): State | null {
   if (!existsSync(path)) return null
   const state = JSON.parse(readFileSync(path, 'utf8'))
   if (!state || typeof state.cursors !== 'object' || typeof state.lastWake !== 'number') throw new Error('Unreadable state')
-  return state
+  return {left: [], ...state}
 }
 
 export function saveState(path: string, state: State) {
@@ -86,58 +91,76 @@ export function start(root: string, recipient: string, statePath: string): State
   const {to, failed} = scan(root, recipient, {})
   // Without a starting point, every old ask in that store would look new later.
   if (failed.length) throw new Error(`cannot read ${failed.length} stores`)
-  const state = {cursors: to, batch: null, lastWake: 0}
+  const state = {cursors: to, left: [], batch: null, lastWake: 0}
   saveState(statePath, state)
   return state
 }
 
-// found is true when something waits to be sent. Changes without an ask only move the cursors, in memory.
+// found is true when something new waits to be sent; asks in left are not new. Changes without an ask only move the cursors, in memory.
 export function pending(root: string, recipient: string, state: State): {found: boolean, failed: string[]} {
   if (state.batch) return {found: true, failed: []}
-  const {to, ids, failed} = scan(root, recipient, state.cursors)
-  if (!ids.length) state.cursors = {...state.cursors, ...to}
-  return {found: ids.length > 0, failed}
+  const {to, asks, failed} = scan(root, recipient, state.cursors)
+  if (!asks.length) state.cursors = {...state.cursors, ...to}
+  return {found: asks.length > 0, failed}
 }
 
 // Sends one batch, or finishes the one a previous run left. Throws when a step failed; the batch then stays.
 // The state in memory changes only after the same change was saved, so a failed save repeats this batch and not the next.
-export async function wake(root: string, recipient: string, statePath: string, state: State, board: Board, text: string, now = Date.now): Promise<Batch | null> {
+// Returns null when nothing was sent: no ask, none that the list can show yet, or the quiet hours began.
+export async function wake(root: string, recipient: string, statePath: string, state: State, board: Board, text: string, now = Date.now, quiet?: Quiet): Promise<Batch | null> {
   const commit = (change: Partial<State>) => {
     saveState(statePath, {...state, ...change})
     Object.assign(state, change)
   }
   // A saved batch may have been posted, so it stays as it is. Until then each attempt collects the asks anew.
-  let batch = state.batch
-  if (!batch) {
-    const {to, ids} = scan(root, recipient, state.cursors)
-    if (!ids.length) return null
-    const id = createHash('sha256').update(JSON.stringify(ids)).digest('hex').slice(0, 16)
-    batch = {id, to, count: ids.length, tried: 0}
-  }
-  const marker = `<!-- agmsg-wake:${batch.id} -->`
-  if (!batch.tried || !await board.hasComment(marker)) {
+  const saved = state.batch
+  const markerOf = (batch: Batch) => `<!-- agmsg-wake:${batch.id} -->`
+  let batch = saved
+  if (!saved || !await board.hasComment(markerOf(saved))) {
     // An earlier attempt may still show up.
-    if (now() < batch.tried + relistMs) throw new Error('the last comment is not listed yet')
-    await board.publish(await board.list())
-    batch = {...batch, tried: now()}
+    if (saved && now() < saved.tried + relistMs) throw new Error('the last comment is not listed yet')
+    const {to, asks} = saved ? {to: saved.to, asks: []} : scan(root, recipient, state.cursors)
+    const open = [...state.left, ...asks]
+    if (!saved && !open.length) return null
+    const list = await board.list()
+    await board.publish(list)
+    if (!saved) {
+      const shown = (ask: Ask) => !list.failed.includes(ask.team) || list.calls.some(call => call.key === ask.key)
+      const ready = open.filter(shown)
+      const left = open.filter(ask => !shown(ask))
+      if (!ready.length) {
+        commit({cursors: {...state.cursors, ...to}, left})
+        return null
+      }
+      const id = createHash('sha256').update(JSON.stringify(ready.map(ask => ask.id))).digest('hex').slice(0, 16)
+      batch = {id, to, left, count: ready.length, tried: 0}
+    }
+    batch = {...batch!, tried: now()}
     commit({batch})
-    await board.comment(`${text.replaceAll('{count}', String(batch.count))}\n\n${marker}`)
+    // The steps above take time. Nothing was posted in this attempt, so the state goes back to what it was before it.
+    if (afterQuiet(now(), quiet) > now()) {
+      commit({batch: saved})
+      return null
+    }
+    await board.comment(`${text.replaceAll('{count}', String(batch.count))}\n\n${markerOf(batch)}`)
   }
-  commit({cursors: {...state.cursors, ...batch.to}, batch: null, lastWake: now()})
+  commit({cursors: {...state.cursors, ...batch!.to}, left: batch!.left, batch: null, lastWake: now()})
   return batch
 }
 
 // Decides when to read and when to send. Call look() when the stores changed.
 // A failed read or send is repeated after 1, 5 and then every 15 minutes, because no further change may come.
+// Asks in left are tried again at the same pace, and a new ask does not wait for them.
 export function runner(root: string, recipient: string, statePath: string, state: State, board: Board, text: string,
   log: (line: string) => void, sent: (batch: Batch) => boolean, quiet?: Quiet) {
   let timer: NodeJS.Timeout | undefined
   let reread: NodeJS.Timeout | undefined
+  let onlyLeft = false // the timer waits for asks in left, so a new ask may replace it
   let busy = false
   let stopped = false
   let unread = 0
-  const failures = {read: 0, send: 0}
-  const delay = (kind: 'read' | 'send') => retryMs[Math.min(failures[kind]++, retryMs.length - 1)]
+  const failures = {read: 0, send: 0, left: 0}
+  const delay = (kind: keyof typeof failures) => retryMs[Math.min(failures[kind]++, retryMs.length - 1)]
 
   // The time is checked again when the timer fires: a computer that slept may wake up in the quiet hours.
   const arm = (at: number) => {
@@ -150,10 +173,12 @@ export function runner(root: string, recipient: string, statePath: string, state
   }
   const send = async () => {
     timer = undefined
+    onlyLeft = false
     busy = true
     try {
-      const batch = await wake(root, recipient, statePath, state, board, text)
+      const batch = await wake(root, recipient, statePath, state, board, text, Date.now, quiet)
       failures.send = 0
+      if (!state.left.length) failures.left = 0
       if (batch) stopped = !sent(batch)
     } catch (error) {
       log(`failed: ${(error as Error).message}`)
@@ -162,7 +187,7 @@ export function runner(root: string, recipient: string, statePath: string, state
     look()
   }
   const look = () => {
-    if (timer || busy || stopped) return
+    if (timer && !onlyLeft || busy || stopped) return
     clearTimeout(reread)
     reread = undefined
     try {
@@ -170,8 +195,16 @@ export function runner(root: string, recipient: string, statePath: string, state
       if (failed.length !== unread) log(`stores that cannot be read: ${unread = failed.length}`)
       if (failed.length) reread = setTimeout(look, delay('read'))
       else failures.read = 0
-      if (!found) return
       const now = Date.now()
+      if (!found) {
+        if (!state.left.length || timer) return
+        log(`asks the list cannot show yet: ${state.left.length}`)
+        onlyLeft = true
+        arm(afterQuiet(Math.max(now + delay('left'), state.lastWake + spacingMs), quiet))
+        return
+      }
+      clearTimeout(timer)
+      onlyLeft = false
       const at = afterQuiet(due(now, state.lastWake), quiet)
       log(`new ask, sending in ${Math.round((at - now) / 1000)} s`)
       arm(at)

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, renameSync, rmdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -11,21 +12,23 @@ function setup(t: TestContext) {
   t.after(() => rmSync(root, {recursive: true, force: true}))
   const statePath = join(root, 'state', 'wake.json')
   let next = 0
-  const send = (body: string, {to = 'sora', from = 'umi', store = 'messages.db'} = {}) => {
+  const send = (body: string, {to = 'sora', from = 'umi', store = 'messages.db', team = 'demo'} = {}) => {
     mkdirSync(dirname(join(root, store)), {recursive: true})
     const db = new DatabaseSync(join(root, store))
     db.exec(`CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT, id TEXT, team TEXT,
       from_agent TEXT, to_agent TEXT, body TEXT, at TEXT)`)
-    db.prepare("INSERT INTO events (type,id,team,from_agent,to_agent,body,at) VALUES ('message_sent',?,'demo',?,?,?,'2026-01-01T00:00:00Z')")
-      .run(`id-${next++}`, from, to, body)
+    db.prepare("INSERT INTO events (type,id,team,from_agent,to_agent,body,at) VALUES ('message_sent',?,?,?,?,?,'2026-01-01T00:00:00Z')")
+      .run(`id-${next}`, team, from, to, body)
     db.close()
+    return createHash('sha256').update(JSON.stringify([team, `id-${next++}`, '2026-01-01T00:00:00Z', from])).digest('hex')
   }
   const comments: string[] = []
   const failed: string[] = []
+  const calls: {key: string, team: string}[] = []
   const fail = {list: false, publish: false, before: false, after: false, lookup: false}
   let published = 0
   const board: Board = {
-    async list() { if (fail.list) throw new Error('list'); return {at: 'now', failed: [...failed], calls: []} },
+    async list() { if (fail.list) throw new Error('list'); return {at: 'now', failed: [...failed], calls: [...calls]} },
     async publish() { if (fail.publish) throw new Error('publish'); published++ },
     async hasComment(marker) { if (fail.lookup) throw new Error('lookup'); return comments.some(body => body.includes(marker)) },
     async comment(body) {
@@ -39,7 +42,7 @@ function setup(t: TestContext) {
   let clock = 1e12
   const run = (state = open()) => wake(root, 'sora', statePath, state, board, 'nami: {count} new', () => clock)
   const later = (ms: number) => { clock += ms }
-  return {root, statePath, send, comments, fail, failed, board, open, run, later, published: () => published}
+  return {root, statePath, send, comments, fail, failed, calls, board, open, run, later, published: () => published}
 }
 
 test('asks that were there before the first run wake no one', async t => {
@@ -221,6 +224,109 @@ test('a timer that fires late, inside the quiet hours, waits for the morning', a
   await flush()
   assert.equal(s.comments.length, 0)
   for (let i = 0; i < 10 * 6; i++) { t.mock.timers.tick(10 * 60_000); await flush() }
+  assert.equal(s.comments.length, 1)
+})
+
+test('a send that began before the quiet hours does not comment inside them', async t => {
+  const s = setup(t)
+  const state = s.open()
+  t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: local(1, 21, 58)})
+  const at: number[] = []
+  const counts: number[] = []
+  const board: Board = {...s.board,
+    async publish() { if (!at.length && Date.now() < local(1, 22)) t.mock.timers.setTime(local(1, 22, 1)) }, // slow: 21:59 to 22:01
+    async comment(body) { at.push(Date.now()); await s.board.comment(body) }}
+  const open = (from: typeof state) => runner(s.root, 'sora', s.statePath, from, board, 'x', () => {}, batch => { counts.push(batch.count); return true }, night)
+  const {look} = open(state)
+  s.send('【質問】21:58')
+  look()
+  t.mock.timers.tick(settleMs)
+  await flush()
+  assert.equal(Date.now(), local(1, 22, 1))
+  assert.equal(at.length, 0)
+  assert.equal(loadState(s.statePath)?.batch, null) // known as not posted, so the night's asks can join it
+  s.send('【質問】夜')
+  look()
+  for (let i = 0; i < 11 * 60; i++) { t.mock.timers.tick(60_000); await flush() }
+  assert.deepEqual(at, [local(2, 8)])
+  assert.deepEqual(counts, [2])
+})
+
+test('a retry that runs into the quiet hours stays one batch, because it may have been posted', async t => {
+  const s = setup(t)
+  const state = s.open()
+  let now = local(1, 21, 40)
+  const run = () => wake(s.root, 'sora', s.statePath, state, s.board, 'x', () => now, night)
+  s.send('【質問】21:40')
+  s.fail.after = true
+  await assert.rejects(run())
+  s.fail.after = false
+  const listed = s.comments.splice(0) // accepted, not listed yet
+  const before = structuredClone(state.batch)
+  const publish = s.board.publish
+  s.board.publish = async list => { await publish(list); now = local(1, 22, 1) }
+  now = local(1, 21, 59)
+  assert.equal(await run(), null)
+  assert.equal(s.comments.length, 0)
+  assert.deepEqual(state.batch, before)
+  s.comments.push(...listed)
+  now = local(2, 8)
+  assert.equal((await run())?.count, 1)
+  assert.equal(s.comments.length, 1)
+})
+
+test('an ask the list cannot show is announced once it can, without another ask and after a restart', async t => {
+  const s = setup(t)
+  const state = s.open()
+  t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1e12})
+  const counts: number[] = []
+  let live = 1
+  const open = (from: typeof state, mine: number) => runner(s.root, 'sora', s.statePath, from,
+    {...s.board, list: () => live === mine ? s.board.list() : new Promise<never>(() => {})}, 'x', () => {}, batch => { counts.push(batch.count); return true })
+  const pass = async (minutes: number) => { for (let i = 0; i < minutes; i++) { t.mock.timers.tick(60_000); await flush() } }
+  s.failed.push('demo')
+  s.send('【質問】一覧に出せない')
+  s.send('【質問】一覧に出せる', {team: 'other'})
+  const one = open(state, 1)
+  one.look()
+  await pass(3 * 60)
+  assert.deepEqual(counts, [1]) // only the other team, and no repeat while demo stays unreadable
+  assert.equal(loadState(s.statePath)?.left.length, 1)
+  live = 2
+  open(s.open(), 2).look()
+  s.failed.length = 0
+  await pass(20)
+  assert.deepEqual(counts, [1, 1])
+  assert.deepEqual(loadState(s.statePath)?.left, [])
+  await pass(3 * 60)
+  assert.equal(s.comments.length, 2)
+  assert.notEqual(s.comments[0], s.comments[1])
+})
+
+test('an ask that is listed although its team is in failed is announced at once', async t => {
+  const s = setup(t)
+  const state = s.open()
+  s.failed.push('demo')
+  s.calls.push({key: s.send('【質問】読めた分'), team: 'demo'})
+  s.send('【質問】読めなかった分')
+  assert.equal((await s.run(state))?.count, 1)
+  assert.equal(state.left.length, 1)
+})
+
+test('a new ask does not wait for the ones that cannot be shown', async t => {
+  const s = setup(t)
+  const state = s.open()
+  t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1e12})
+  const {look} = runner(s.root, 'sora', s.statePath, state, s.board, 'x', () => {}, () => true)
+  const pass = async (minutes: number) => { for (let i = 0; i < minutes; i++) { t.mock.timers.tick(60_000); await flush() } }
+  s.failed.push('demo')
+  s.send('【質問】一覧に出せない')
+  look()
+  await pass(30) // by now it is tried every 15 minutes
+  assert.equal(s.comments.length, 0)
+  s.send('【質問】ほかのチーム', {team: 'other'})
+  look()
+  await pass(1)
   assert.equal(s.comments.length, 1)
 })
 
