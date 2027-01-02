@@ -1,3 +1,4 @@
+import {deliveryWarnings,diagnostics} from './delivery.mts'
 import {bridge} from './bridge.mts'
 import { isIPv4 } from 'node:net'
 import { createServer, type RequestListener } from 'node:http'
@@ -8,9 +9,13 @@ import { readdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { codexFile, inspectInbox } from './empty-inbox.mts'
-import { unseenThreads,integration,mergeProgress,confirmedMerge } from './tracking.mts'
-import { callEvidence, uniqueEvidence, type Decisions } from './decisions.mts'
+import { responses } from './reply-history.mts'
+import { deploymentIncludes,unseenThreads,integration,mergeProgress,confirmedMerge } from './tracking.mts'
+import { reconcileDeployment,callEvidence, uniqueEvidence, type recentDecisions } from './decisions.mts'
 import { findFlags } from './agmsg-monitor/flow.mts'
+
+import { discover, sameRequest, type ScanCache } from './questions.mts'
+import { cachedJudge, jev } from './question-jev.mts'
 
 const host = '127.0.0.1'
 const configFile = new URL('./monitor.local.json', import.meta.url)
@@ -25,6 +30,13 @@ const port = 19580
 const page = readFileSync(new URL('./index.html', import.meta.url),'utf8').replaceAll('__RECIPIENT__', recipient)
 const core=settings.core??(existsSync(join(homedir(),'.agents','skills','agmsg195','scripts','api.sh'))?'agmsg195':'agmsg')
 if(core!=='agmsg195'&&core!=='agmsg') throw Error('Unknown agmsg core')
+const reviewedFile=new URL('./reviewed.local.json',import.meta.url)
+let reviewed:Record<string,string>={}
+try{
+  const record=JSON.parse(readFileSync(reviewedFile,'utf8'))
+  if(record.core===core&&record.version===readFileSync(join(homedir(),'.agents','skills',core,'VERSION'),'utf8').trim()&&record.hashes)
+    reviewed=record.hashes
+}catch{ /* No local record: report all differences. */ }
 const scripts = '~/.agents/skills/'+core+'/scripts/'
 const bash = 'C:/Program Files/Git/bin/bash.exe'
 
@@ -79,7 +91,40 @@ async function claudeLinks() {
   return links
 }
 
-let latestSeats:{checkedAt:number,seats:{team:string,name:string,inboxScan?:{decisions:Decisions}|null}[]}|undefined
+// Keep local transcript identities off the ordinary snapshot and bridge.
+const transcriptIds=new WeakMap<object,string>()
+const usage={calls:0,tokens:0,hits:0,failures:0}
+const judge=cachedJudge(jev(process.env.TYPESAFE_API_KEY??'',usage),usage)
+const questionCache:ScanCache=new Map()
+let discovering:ReturnType<typeof discover>|undefined
+function scanQuestions(now:number){
+  if(discovering)return discovering
+  const visible=new Map<string,Set<number>>()
+  const direct=new Map<string,{at:number,body:string}[]>()
+  for(const seat of latestSeats?.seats??[]){
+    const id=transcriptIds.get(seat)
+    if(!id)continue
+    const times=visible.get(id)??new Set<number>()
+    const d=seat.inboxScan?.decisions
+    if(d?.pending)times.add(d.pending.at)
+    if(d?.responding)times.add(d.responding.at)
+    if(d?.last)times.add(d.last.at)
+    visible.set(id,times)
+    const calls=direct.get(id)??[]
+    for(const item of history.get(seat.team)?.values()??[]){
+      const at=Date.parse(item.at)
+      if(item.from===seat.name&&at>=now-86400000)calls.push({at,body:item.body})
+    }
+    direct.set(id,calls)
+  }
+  discovering=discover({now,judge,cache:questionCache,
+    revision:s=>createHash('sha256').update(JSON.stringify([[...(visible.get(s.id)??[])],direct.get(s.id)])).digest('hex'),
+    shown:(s,t)=>visible.get(s.id)?.has(t.at)||
+      !!direct.get(s.id)?.some(c=>sameRequest(t,c))}).finally(()=>{discovering=undefined})
+  return discovering
+}
+
+let latestSeats:{checkedAt:number,seats:{team:string,name:string,inboxScan?:{decisions:ReturnType<typeof recentDecisions>}|null}[]}|undefined
 function evidenceFor(call:Call){
   if(!latestSeats||Date.now()-latestSeats.checkedAt>30000) return
   const matches=latestSeats.seats.filter(s=>s.team===call.team&&s.name===call.from&&s.inboxScan)
@@ -130,20 +175,24 @@ async function status() {
       const inboxGuard=Number.isSafeInteger(guard?.count)
         ? {count:guard.count, last:guard.last, holding:guard.holding===true} : undefined
       seats.push({ ...dest, label, state: seat.state, reason: seat.reason, chat, routeIssue, inboxScan, inboxGuard })
+      const id=key==='codex_seats'?chat?.slice('codex://threads/'.length):file?.match(/([\da-f-]{36})\.jsonl$/i)?.[1]
+      if(id)transcriptIds.set(seats[seats.length-1],id)
     }
   }
   for(const seat of seats){
     const decisions=seat.inboxScan?.decisions
     if(!decisions) continue
+    if(!seat.inboxScan?.partial)
+      await reconcileDeployment(decisions,(...args)=>deploymentIncludes(...args,settings.projects))
     decisions.blocks=await Promise.all(decisions.blocks.map(async b=>({...b,
       integrated:b.reason==='マージ保留'?await integration(b.refs,b.at,settings.projects):undefined})))
   }
   const unseen=unseenThreads(seats.map(s=>s.chat))
   if(!latestSeats||latestSeats.checkedAt<checkedAt) latestSeats={checkedAt,seats}
-  if (data.install_verify_warning) warnings.push('インストール状態に警告があります')
-  if (data.poll_timeout) warnings.push('状態取得のタイムアウトを検出')
+  const record=await diagnostics(data,join(homedir(),'.agents','skills',core),reviewed)
+  warnings.push(...record.warnings)
   return {
-    checkedAt, unseen, text: data.text, seats, warnings,
+    checkedAt, unseen, text: data.text, seats, warnings, history:record.history,
     expired: data.codex_expired?.map((item: {seat: string, created_at: string}) =>
       ({ ...destination(item.seat), at: item.created_at })) ?? null,
     pending: data.codex_pending?.map((item: {seat: string, created_at: string}) =>
@@ -335,7 +384,14 @@ async function progressFor(items:Call[]){
   const requests=items.filter(item=>decisionTag.test(item.body))
   const conversation=uniqueEvidence(requests,evidenceFor)
   const git=await mergeProgress(requests,(repo,id)=>confirmedMerge(repo,id,settings.projects))
-  return {has:(key:string)=>conversation.has(key)||git.has(key),conversation,git}
+  const snapshot=latestSeats
+  const replies=await responses(requests,item=>{
+    if(!snapshot||Date.now()-snapshot.checkedAt>30000)return
+    const seats=snapshot.seats.filter(s=>s.team===item.team&&s.name===item.from)
+    if(seats.length===1&&seats[0].inboxScan&&'label' in seats[0]&&seats[0].label==='Codex')return transcriptIds.get(seats[0])
+  })
+  if(!snapshot||Date.now()-snapshot.checkedAt>30000||latestSeats!==snapshot)replies.clear()
+  return {has:(key:string)=>conversation.has(key)||git.has(key)||replies.has(key),conversation,git,replies}
 }
 async function summary(){
   const now=Date.now()
@@ -364,8 +420,13 @@ const handle: RequestListener = async (req, res) => {
     res.writeHead(403).end()
     return
   }
+  // Sharing the dashboard does not by itself opt other installations into sharing questions.
+  const pc=local===host && remote===host
+  const registeredPhone=!!phone && local===tailHost && remote===phone
+  const questionsEnabled=settings.questionDiscovery===true &&
+    (pc || (registeredPhone && settings.phoneQuestionDiscovery===true))
   if (req.url === '/' && req.method === 'GET') {
-    res.writeHead(200, {'Content-Type': 'text/html; charset=utf-8'}).end(page)
+    res.writeHead(200, {'Content-Type': 'text/html; charset=utf-8'}).end(page.replace('__QUESTION_DISCOVERY__',questionsEnabled?(pc?'pc':'phone'):'off'))
     return
   }
   if (req.headers['x-monitor'] !== '1') {
@@ -374,6 +435,15 @@ const handle: RequestListener = async (req, res) => {
   }
   const lastVisit = Date.now()
   try {
+    if(req.url==='/questions'){
+      if(!questionsEnabled||req.method!=='POST'||req.headers.origin!=='http://'+req.headers.host){
+        res.writeHead(403).end()
+        return
+      }
+      const result=await scanQuestions(lastVisit)
+      res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(result))
+      return
+    }
     const action = req.url?.match(/^\/calls\/([a-f0-9]{64})\/(done|undo)$/)
     if (action && req.method === 'POST' && req.headers.origin === 'http://' + req.headers.host) {
       res.writeHead(markCall(action[1],action[2] === 'done') ? 204 : 404).end()
@@ -395,7 +465,7 @@ const handle: RequestListener = async (req, res) => {
       const items = await Promise.all(result.items.map(async item=>{
         const evidence=progress.conversation.get(item.key)
         const integrated=evidence?await integration(evidence.refs,Date.parse(item.at),settings.projects):undefined
-        return {...item,done:answered.has(item.key),evidence:evidence?{...evidence,integrated}:progress.git.get(item.key)}
+        return {...item,done:answered.has(item.key),evidence:evidence?{...evidence,integrated}:progress.git.get(item.key)??progress.replies.get(item.key)}
       }))
       res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({...result,items}))
       return
@@ -415,7 +485,10 @@ const handle: RequestListener = async (req, res) => {
     if (!current || team !== current.team || lastVisit - current.time > 9000) {
       current = {team, time: lastVisit, result: collect(team)}
     }
-    const snapshot = await current.result
+    const cached = await current.result
+    const delivery = cached.daemon?.text?.startsWith('agmsgd is running')
+      ? await deliveryWarnings(join(homedir(),'.agents','skills',core,'run')) : null
+    const snapshot = {...cached,daemon:cached.daemon && {...cached.daemon,delivery}}
     res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({...snapshot, teams, teamLabels:settings.teamLabels, activityTeams:teams.filter(team=>Array.isArray(settings.activityTeams)&&settings.activityTeams.includes(team)), serverAt:Date.now()}))
   } catch {
     res.writeHead(503).end()

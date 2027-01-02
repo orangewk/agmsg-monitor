@@ -1,0 +1,13 @@
+#![total]
+fn progress(same: bool, unique: bool, ordered: bool, complete: bool, clear: bool, fresh: bool) -> bool
+    ensures { result ≡ true → same ≡ true }
+    ensures { result ≡ true → unique ≡ true }
+    ensures { result ≡ true → ordered ≡ true }
+    ensures { result ≡ true → complete ≡ true }
+    ensures { result ≡ true → clear ≡ true }
+    ensures { result ≡ true → fresh ≡ true }
+    ensures { same ≡ true → unique ≡ true → ordered ≡ true → complete ≡ true → clear ≡ true → fresh ≡ true → result ≡ true }
+{
+    same && unique && ordered && complete && clear && fresh
+}
+fn main() {}

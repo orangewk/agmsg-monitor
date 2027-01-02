@@ -2,6 +2,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {scanRecords,summarize} from './empty-inbox.mts'
 
+test('an inferred operation is fixed vocabulary, never conversation text',()=>{
+  const pending=read(codex(-5,'assistant','secret PR #12 を配備してもよいですか？')).pending
+  assert.equal(pending?.operation,'配備')
+  assert.deepEqual(pending?.refs,['PR #12'])
+  assert.ok(!JSON.stringify(pending).includes('secret'))
+  assert.equal(read(codex(-5,'assistant','停止せず再開してもよいですか？')).pending?.operation,undefined)
+})
 const now=Date.now()
 const line=(ms:number,data:object)=>JSON.stringify({timestamp:new Date(now+ms),...data})
 const codex=(ms:number,role:string,text:string)=>line(ms,{type:'response_item',payload:{type:'message',role,content:[{text}]}})

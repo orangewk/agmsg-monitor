@@ -8,19 +8,32 @@ test('mobile requests, undo, status failures and layout',async()=>{
  const p=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true})
  const errors=[]
  p.on('pageerror',e=>errors.push(e.message))
+ const decisionCounts=async()=>(await p.locator('#decisions b').allTextContents()).join('/')
  const at=Date.now(),team='orchard',url='https://github.com/example/demo/pull/42'
  const g={at,team,members:[{name:'mika',types:['Codex']}],messages:[],flags:[],unread:0}
  const seat={name:'mika',team,label:'Codex',chat:'codex://threads/00000000-0000-0000-0000-000000000000',state:'addressable',inboxScan:{decisions:{pending:{reason:'マージの判断',at:at-600000,refs:[url]},last:{reason:'配備・公開の判断',at:at-1600000,reply:at-700000,action:at-693000,refs:['PR #4']}}}}
  const data={'/snapshot':{...g,teams:[team],teamLabels:{orchard:'Orchard・共通連絡'},serverAt:at,daemon:{checkedAt:at,text:'agmsgd is running',seats:[seat],warnings:[],pending:[],expired:[]}},'/flow':{at,groups:[g]},'/calls':{items:[{key:'test',team,from:'mika',at:new Date(at-300000).toISOString(),body:'【承認】PR 25 を公開してよいですか？'}],failed:[],missing:[]}}
  await p.route('**/*',r=>{let path=new URL(r.request().url()).pathname
  return path==='/'?r.fulfill({contentType:'text/html; charset=utf-8',body:fs.readFileSync('index.html','utf8').replaceAll('__RECIPIENT__','operator')}):path.startsWith('/calls/')?r.fulfill({status:204}):data[path]?r.fulfill({json:data[path]}):r.abort()})
+ const delivery=data['/snapshot'].daemon.delivery={items:[{team:'orchard',name:'mika',kind:'missing',since:Date.parse('2026-12-30T23:20:37Z')}]}
  await p.goto('https://demo.invalid/')
  p.setDefaultTimeout(3000)
  await p.locator('#actionList button').waitFor()
+ const banner=p.locator('#delivery')
+ assert.match(await banner.innerText(),/orchard \/ mika.*未登録.*12\/31 08:20/)
+ assert.ok(await banner.evaluate(el=>el.scrollWidth<=el.clientWidth))
+ delivery.items=[]
+ delivery.incomplete=true
+ await p.evaluate(()=>refresh())
+ assert.match(await banner.innerText(),/配送警告を確認できません/)
+ delivery.incomplete=false
+ await p.evaluate(()=>refresh())
+ assert.ok(await banner.isHidden())
  assert.equal(await p.locator('#team option[value="orchard"]').textContent(),'Orchard・共通連絡')
  assert.equal(await p.locator('#detailTab').textContent(),'Orchard・共通連絡 の地図')
+ assert.match(await p.locator('#actionList').innerText(),/example\/demo PR #42 · マージするか/)
  assert.match(await p.locator('#actionList').innerText(),/Orchard・共通連絡/)
- assert.equal(await p.locator('#decisions').textContent(),'1/1')
+ assert.equal(await decisionCounts(),'1/1')
  assert.equal(await p.locator('#actionList .chatLink').count(),2)
  assert.equal(await p.locator('#actionList a[href] .message').count(),1)
  assert.equal(await p.locator('#actionList a[href] b.warn').count(),1)
@@ -42,13 +55,13 @@ test('mobile requests, undo, status failures and layout',async()=>{
  assert(await p.evaluate(()=>document.documentElement.scrollWidth<=390))
  await p.locator('#actionList button').click()
  await p.locator('#actionList button').waitFor({state:'detached'})
- assert.equal(await p.locator('#decisions').textContent(),'0/1')
+ assert.equal(await decisionCounts(),'0/1')
  await p.locator('#calls summary').first().click()
  await p.locator('#archiveCount').click()
  assert.equal(await p.locator('#archive .chatLink').getAttribute('href'),seat.chat)
  await p.locator('#archive button').click()
  await p.locator('#actionList button').waitFor()
- assert.equal(await p.locator('#decisions').textContent(),'1/1')
+ assert.equal(await decisionCounts(),'1/1')
  await p.evaluate(()=>{
    calls[0].evidence={at:Date.now(),reply:Date.now()-8000,action:Date.now()-7000,refs:['PR #25']}
    snapshot.daemon.seats[0].inboxScan.decisions.blocks=[
@@ -58,7 +71,7 @@ test('mobile requests, undo, status failures and layout',async()=>{
    snapshot.daemon.seats.push({name:'partial',team:'orchard',label:'Codex',inboxScan:{partial:true,decisions:{}}},{name:'offline',team:'orchard',label:'Claude Code',routeIssue:'pipe_missing'})
    showCalls()
  })
- assert.equal(await p.locator('#decisions').textContent(),'0/1*')
+ assert.equal(await decisionCounts(),'0/1*')
  assert.match(await p.locator('#coverageTitle').textContent(),/登録 3 · 読取 1 · 一部 1 · 取得不可 1 · 対象外のCodex 3/)
  assert.match(await p.locator('#coverage').textContent(),/offline（通知先が消失）/)
  assert.equal(await p.locator('#coverage').count(),1)
@@ -79,6 +92,10 @@ test('mobile requests, undo, status failures and layout',async()=>{
  })
  assert.match(await p.locator('#progressList').innerText(),/origin\/main.*マージ/)
  assert.doesNotMatch(await p.locator('#progressList').innerText(),/関連する完了報告|Invalid Date/)
+ data['/calls'].items[0].evidence={source:'response',reply:Date.now()}
+ await p.evaluate(()=>readCalls())
+ assert.match(await p.locator('#progressList').innerText(),/同じ会話に回答あり。作業の完了は未確認/)
+ assert.doesNotMatch(await p.locator('#progressList').innerText(),/操作 →|Invalid Date/)
  assert.equal(await p.locator('#progressList button').textContent(),'対応済みにする')
  assert.equal(await p.locator('#archive button').count(),0)
  assert(await p.evaluate(()=>document.documentElement.scrollWidth<=390))
@@ -97,24 +114,24 @@ test('mobile requests, undo, status failures and layout',async()=>{
  assert.equal(await p.locator('#actionList a .message').count(),0)
  await p.evaluate(()=>{snapshot.daemon.seats.pop();showCalls()})
  await p.evaluate(()=>readCalls())
- assert.match(await p.locator('#decisions').textContent(),/^3\/1/)
+ assert.match(await decisionCounts(),/^3\/1/)
  data['/calls']={items:[],failed:[team],missing:[]}
  await p.evaluate(()=>readCalls())
  assert.match(await p.locator('#callStatus').textContent(),/取得失敗/)
- assert.match(await p.locator('#decisions').textContent(),/^3\/1\*/)
+ assert.match(await decisionCounts(),/^3\/1\*/)
  data['/calls']={items:[],failed:[],missing:[team]}
  await p.evaluate(()=>readCalls())
  assert.match(await p.locator('#callStatus').textContent(),/未登録/)
- assert.match(await p.locator('#decisions').textContent(),/^—\/1/)
+ assert.match(await decisionCounts(),/^—\/1/)
  await p.evaluate(()=>{snapshot.teams.push('unavailable')})
  data['/calls']={items:[],failed:['unavailable'],missing:[]}
  await p.evaluate(()=>readCalls())
- assert.match(await p.locator('#decisions').textContent(),/^—\/1\*/)
+ assert.match(await decisionCounts(),/^—\/1\*/)
  assert.match(await p.locator('#actionCount').textContent(),/依頼 —/)
  await p.evaluate(()=>{snapshot.teams.pop();snapshot.daemon.seats[0].inboxScan.decisions.pending=undefined;showDecisions()})
- assert.equal(await p.locator('#decisions').textContent(),'—/0*')
+ assert.equal(await decisionCounts(),'—/0*')
  await p.evaluate(()=>{snapshot.daemon.seats[0].inboxScan.partial=true;showDecisions()})
- assert.equal(await p.locator('#decisions').textContent(),'—/—*')
+ assert.equal(await decisionCounts(),'—/—*')
  delete data['/calls']
  await p.evaluate(()=>readCalls())
  assert.match(await p.locator('#actionStatus').textContent(),/取得できません/)
@@ -134,7 +151,7 @@ test('mobile requests, undo, status failures and layout',async()=>{
    flowError=false
  })
  await p.evaluate(()=>readCalls())
- assert.equal(await p.locator('#activityTeams button').count(),2)
+ assert.equal(await p.locator('#activityTeams button').count(),3)
  assert.match(await p.locator('#activityTeams').innerText(),/0通/)
  assert.match(await p.locator('#activityTeams').innerText(),/100通以上/)
  assert.equal(await p.locator('#activityTeams .activityBar').count(),24)
@@ -144,6 +161,23 @@ test('mobile requests, undo, status failures and layout',async()=>{
  assert.match(await p.locator('#activityTeams').innerText(),/取得不可/)
  await p.evaluate(()=>{flowError=true;showFlow()})
  assert.doesNotMatch(await p.locator('#activityTeams').innerText(),/100通以上/)
+ await p.evaluate(()=>{
+   flowError=false
+   const g=flowData.groups[0]
+   g.messages=[1,2,3].map(h=>({at:g.at-h*3600000}))
+   g.flags=Array.from({length:9},(_,i)=>({kind:'unread',count:1,from:'x',to:'a'+i,active:i>=6,at:g.at-3600000}))
+   showFlow()
+ })
+ assert.match(await p.locator('#flowTitle').textContent(),/詰まり候補 6 件/)
+ assert.match(await p.locator('#extraTitle').textContent(),/残り 3 件/)
+ assert.equal(await p.locator('#activeFlags .flagRow').count(),3)
+ assert.match(await p.locator('#activityTeams').innerText(),/比較不可/)
+ assert.match(await p.locator('#activityTeams').innerText(),/減少.*2 → 1通/)
+ await p.setViewportSize({width:1440,height:900})
+ assert(await p.evaluate(()=>document.documentElement.scrollWidth<=1440))
+ await p.selectOption('#team','orchard')
+ await p.locator('#detail').waitFor({state:'visible'})
+ assert(await p.evaluate(()=>document.querySelector('#atlasNav').getBoundingClientRect().top<innerHeight))
  console.log('failure and request classification OK')
  console.log('mobile: explicit + inferred, PR links, timing, overflow, done/undo OK')
  }finally{await browser.close()}

@@ -99,13 +99,29 @@ footer{margin:20px 0}
 @keyframes signal{from{transform:scale(.9);opacity:1}to{transform:scale(1.38);opacity:.12}}
 #office{margin:16px 0}
 #office h2{margin:0;font-size:20px;letter-spacing:.04em}
-#metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:10px}
-#metrics button{background:#182431;text-align:left;padding:10px 12px;border-radius:12px;border-top:2px solid currentColor;font-size:13px;line-height:1.4}
-#metrics b{display:block;font:600 27px/1.3 Consolas,monospace}
-#metrics button:nth-child(1){color:#ffb3a2}
-#metrics button:nth-child(2){color:#ffd193}
-#metrics button:nth-child(3){color:#c9b5ff}
-#metrics button:nth-child(4){color:#78e6c6}
+#metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
+#metrics .priority{--accent:#8cebd2;--edge:#35665f;--surface:#142d30;display:flex;flex-direction:column;min-width:0;border:1px solid var(--edge);border-radius:14px;background:var(--surface);color:var(--accent);padding:0;text-align:left}
+#metrics .stalls{--accent:#ffcf90;--edge:#72583b;--surface:#302820}
+#metrics .inquiries button{background:transparent;border:0;padding:0;color:inherit;text-align:left;flex:1;border-radius:14px}
+#metrics button:hover,#qjump:hover{background-color:#ffffff09}
+#metrics .metricBody{display:flex;flex-direction:column;gap:8px;padding:14px 18px;flex:1;width:100%}
+.metricHeading{display:flex;align-items:center;justify-content:space-between;gap:3px;font-size:17px;font-weight:650}
+.metricHeading::after{content:"↓";font-weight:400}
+.metricCounts{display:flex;align-items:baseline;gap:18px;color:#e8edf5;font-size:14px;flex-wrap:wrap;row-gap:2px}
+.metricCounts span{white-space:nowrap}
+.metricCounts b{font:600 28px/1.2 Consolas,monospace;color:var(--accent);vertical-align:baseline}
+#metrics .metricNote{display:flex;align-items:center;min-height:44px;box-sizing:border-box;border-top:1px solid var(--edge);padding:8px 18px;width:100%;font-size:14px;line-height:1.45}
+#metrics .stalls .metricNote{color:#e3cfb7}
+#metrics #qjump[hidden]{display:none}
+#qjump{color:var(--accent);text-underline-offset:4px}
+#qjump:focus-visible{outline:2px solid currentColor;outline-offset:-3px}
+#actions,#flow{scroll-margin-top:12px}
+#systemHealth{margin:20px 0 16px}
+#systemHealth h2{color:#c3cedc;font-size:15px;margin:0 0 8px}
+#systemHealth details{margin-bottom:7px}
+#systemHealth summary{font-size:14px}
+#systemHealth summary span{font-weight:400;margin-left:8px}
+#systemHealth #auto summary,#systemHealth #loops:not(.active) summary{color:#c3cedc}
 #flow,#auto{margin:0 0 14px;border:1px solid #394453;border-radius:13px;background:#18212d;padding:0 14px}
 #flow summary,#auto summary{font-weight:bold;padding:12px 0;cursor:pointer}
 #flow.active{border-color:#cf9554}
@@ -126,16 +142,43 @@ footer{margin:20px 0}
 #activityTeams{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:5px}
 #activityTeams button{text-align:left;padding:8px 10px;background:#182431;border-radius:10px;overflow-wrap:anywhere;min-width:0}
 #activityTeams b{font-size:14px}
+#activityTeams .trend{font-weight:600;display:block;font-size:13px}
+@media(min-width:760px){#activityTeams{grid-template-columns:repeat(3,minmax(0,1fr))}}
+#diagnostics{margin:6px 0 12px;color:#a1afc1;font-size:12px}
+#diagnostics summary{color:inherit}
+#diagnostics div{white-space:pre-line}
+#notice:empty{display:none}
+#team{min-width:0;max-width:40%}
+#actions .question{display:block;margin-top:5px;color:#e2f4f1;font-weight:600;overflow-wrap:anywhere}
+#actions .message.question{margin-bottom:2px}
+#activity summary{font-size:13px;color:#bbcbdc}
+#activity{padding:0;border:none;background:none}
+#mapLabel{font-size:13px;color:#b9d5da}
 #activityTeams small{display:block}
+#activityTeams button{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 8px;align-items:center;min-height:48px;padding:6px 10px}
+#activityTeams .activityPlot{margin:0;height:21px;gap:2px}
+#activityTeams .trend{grid-area:2 / 2;text-align:right}
+#activityTeams small{grid-area:2 / 1}
+@media(max-width:600px){
+  #activityTeams button{grid-template-columns:1fr 56px;gap:0 4px;padding:5px 7px}
+  #activityTeams b{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #activityTeams .trend{grid-column:1 / 3;text-align:left;font-size:12px}
+  #activityTeams small{grid-area:3 / 1 / auto / 3;font-size:11px}
+  #activityTeams .activityPlot{gap:1px}
+  #activity{margin-top:6px}
+}
 .activityPlot{display:flex;align-items:flex-end;gap:3px;height:21px;margin:5px 0}
 .activityBar{flex:1;background:#39495c;border-radius:2px}
 .activityBar.sent{background:#69d9be}
 #atAGlance{margin-top:7px;display:block}
 summary:focus-visible,button:focus-visible{outline:2px solid #98eeda}
 @media(max-width:600px){
-  #metrics{gap:5px}
-  #metrics button{font-size:12px;padding:9px 5px;text-align:center}
-  #metrics b{font-size:23px}
+  #metrics{gap:8px}
+  #metrics .metricBody{padding:11px 10px;gap:7px}
+  #metrics .metricNote{padding:7px 10px;font-size:12px}
+  .metricHeading{font-size:15px}
+  .metricCounts{font-size:12px;column-gap:10px}
+  .metricCounts b{font-size:23px}
   header{gap:7px}
   header strong{font-size:20px}
   #team{max-width:44%}
@@ -160,31 +203,58 @@ summary:focus-visible,button:focus-visible{outline:2px solid #98eeda}
 .workLink[aria-disabled] .jump{font-size:0}
 .workLink[aria-disabled] .jump::after{content:'会話の接続先を更新 ↻';font-size:14px}
 #history .chatLink{min-width:0;white-space:normal;padding:0 3px;margin:0;font-size:13px}
+#extraQuestions{scroll-margin-top:12px;margin:12px 0;padding:12px 14px;border:1px solid #35516a;border-radius:10px;background:#111f30;overflow-wrap:anywhere}
+#extraQuestions[hidden]{display:none}
+#extraQuestions .qtag{font-size:12px;color:#adcefa;background:#233e5b;padding:2px 7px;border-radius:5px}
+#extraQuestions .qitem{display:flex;flex-wrap:wrap;gap:8px;align-items:center;border-top:1px solid #2e485e;margin-top:10px;padding-top:10px}
+#extraQuestions .qinfo{flex:1 1 260px;min-width:0}
+#extraQuestions .qopen{display:inline-block;color:#a4dcff;border:1px solid #497191;border-radius:8px;text-decoration:none;padding:10px 13px}
+#extraQuestions code{user-select:all;font-size:12px;color:#b8c9df}
 </style>
 <main>
 <header><strong><span>↗</span> agmsg</strong><small>配信モニター</small>
-<select id="team" class="push" aria-label="チーム" disabled><option value="">取得中…</option></select>
+<label id="mapLabel" class="push" for="team">地図</label><select id="team" aria-label="地図のチーム" disabled><option value="">取得中…</option></select>
 <button id="refresh">更新</button></header>
 <div class="row" id="health"><h1 id="state">配信状態を確認中…</h1><small id="version"></small><small class="push" id="stamp"></small></div>
 <p id="notice" role="status"></p>
+<div id="delivery" class="warn" role="status" hidden style="white-space:pre-line;padding:10px 0;line-height:1.6"></div>
+<details id="diagnostics" hidden><summary>変更とタイムアウトの履歴</summary><div></div></details>
 <div id="office">
 <div class="row"><h2>全社の状況</h2><small id="scope">全チームを確認中</small></div>
 <div id="metrics">
-<button data-panel="actions">依頼 / 推定<b id="decisions">…</b></button>
-<button data-panel="flow">詰まり候補<b id="stuck">…</b></button>
-<button data-panel="loops">異常候補<b id="issues">…</b></button>
-<button data-panel="auto">自動集約<b id="batches">…</b></button>
+<div class="priority inquiries">
+<button data-panel="actions" aria-controls="actions">
+<span class="metricBody">
+<span class="metricHeading">自分への質問</span>
+<span class="metricCounts" id="decisions"><span>依頼 <b id="explicitCount">…</b></span><span>推定 <b id="estimatedCount">…</b></span></span>
+</span>
+</button>
+<a class="metricNote" href="#extraQuestions" id="qjump" hidden></a>
+</div>
+<button class="priority stalls" data-panel="flow" aria-controls="flow">
+<span class="metricBody">
+<span class="metricHeading">仕事の詰まり</span>
+<span class="metricCounts"><span><b id="stuck">…</b> 件の候補</span></span>
+</span>
+<span class="metricNote">15分以上の未読・返信待ち</span>
+</button>
 </div>
 <small id="atAGlance"></small>
-<div id="activity" hidden>
-<small>チームの交信　直近24時間・右が最新</small>
+<details id="activity" open hidden>
+<summary>全社の交信 · 直近2時間を前の2時間と比較</summary>
 <div id="activityTeams"></div>
-</div>
+<small>棒は24時間分・右端が最新。各チーム直近100通まで。</small>
+</details>
 </div>
 <section id="actions">
-<div class="row"><h2>あなたが動かせる仕事</h2><small class="push" id="actionCount">確認中</small></div>
-<small>依頼の本文をタップすると、現在の担当者の会話が開きます。</small>
+<div class="row"><h2>自分への質問・依頼</h2><small class="push" id="actionCount">確認中</small></div>
+<small>全チームの依頼と推定です。項目をタップすると担当者の会話が開きます。</small>
 <div id="actionList"></div>
+<div id="extraQuestions" hidden>
+<div class="row"><b>ほかの会話で見つけた質問</b><span class="qtag">PCで判定</span><b class="push" id="qcount"></b></div>
+<small id="qstatus" role="status"></small>
+<div id="qrows"></div>
+</div>
 <small id="actionStatus"></small>
 <div id="blocks"></div>
 <details id="progress" hidden><summary id="progressTitle"></summary>
@@ -208,20 +278,25 @@ summary:focus-visible,button:focus-visible{outline:2px solid #98eeda}
 <summary id="flowTitle">全チームの未読と返信を確認中…</summary>
 <div id="flowList"></div>
 <details id="extraFlags" hidden><summary id="extraTitle"></summary><div id="moreFlags"></div></details>
+<details id="activeFlags" hidden><summary></summary><div></div></details>
 <small id="flowStatus" role="status"></small>
 <small>未読は宛先ごとにまとめ、最も古い未読が15分以上なら表示します。双方に未読がある場合は1組にまとめます。返信待ちは直近100通以内の依頼や質問に15分以上、相手から連絡がない場合です。別の場所での返信は分かりません。</small>
 </details>
+<div id="systemHealth">
+<h2>システムの稼働状況</h2>
 <details id="loops">
-<summary id="loopTitle">空振りループを確認中</summary>
+<summary>異常候補<span id="issues">確認中</span></summary>
+<small id="loopTitle"></small>
 <div id="loopList"></div>
 <div id="repeatList"></div>
 <small id="loopCoverage"></small>
 <small>空振りは直近24時間・各会話の読み取り範囲で、通知後の受信箱が3回連続で空だった場合です。同文の反復は15分以内に同じ相手へ同じ内容を3回送った場合です。</small>
 </details>
 <details id="auto">
-<summary id="autoTitle">通知の自動集約を確認中</summary>
+<summary>自動集約<span id="autoTitle">確認中</span></summary>
 <div id="guardList"></div>
 </details>
+</div>
 <details id="chats">
 <summary id="chatCount">会話を開く</summary>
 <small>全チームの現在の配信先です。会話を開いても「対応済み」にはなりません。</small>
@@ -526,6 +601,7 @@ play.onclick=()=>{
 byId('resetMap').onclick=()=>selectAgent('')
 let routeTimer
 function invalidateRoutes(){
+  showDelivery(null)
   if(snapshot) snapshot.validUntil=0
   clearTimeout(routeTimer)
   for(const link of document.querySelectorAll('.chatLink')){
@@ -581,7 +657,7 @@ function flagRow(f){
   const article=el('article','','flagRow')
   const label={unread:'未読 '+f.count+' 通',mutual:'双方に未読 · 相互待ちの可能性',reply:'返信待ちの可能性',repeat:'同じ内容を3回送信'}[f.kind]
   const minutes=Math.max(0,Math.floor((Date.now()-date(f.at))/60000))
-  const age=(f.kind==='unread'?'最古 ':'')+(minutes<60?minutes+'分前':Math.floor(minutes/60)+'時間'+minutes%60+'分前')
+  const age=(f.kind==='unread'?'最古 ':'')+(minutes<60?minutes+'分前':ageLabel(minutes*60000))
   const row=el('div','','row')
   row.append(el('b',label,'warn'),el('small',age,'push'))
   article.append(row,el('div',(f.sources?.join('、')||f.from)+(f.kind==='mutual'?' ↔ ':' → ')+f.to,'name'))
@@ -609,7 +685,7 @@ function flagRow(f){
   return article
 }
 function showActivity(groups){
-  const names=snapshot?.activityTeams||[]
+  const names=snapshot?.teams||[]
   byId('activity').hidden=!names.length
   byId('activityTeams').replaceChildren(...names.map(team=>{
     const g=groups.find(item=>item.team===team)
@@ -639,10 +715,14 @@ function showActivity(groups){
       plot.append(bar)
     }
     const last=ages.length?Math.min(...ages):null
-    const when=last===null?'交信なし':last<60000?'1分以内':last>=86400000?Math.floor(last/86400000)+'日前':duration(last)+'前'
+    const when=last===null?'交信なし':last<60000?'1分以内':ageLabel(last)
     const count=total+'通'+(total>=100?'以上':'')
-    card.append(plot,el('small',count+' · '+when))
-    card.title='棒1本は2時間。最新100通から集計。タップで交信地図へ'
+    const previous=bins[10],current=bins[11]
+    const limited=ages.length>=100&&ages.every(age=>age<14400000)
+    const trend=limited?'比較不可（直近100通）':
+      (current>previous?'↑ 増加':current<previous?'↓ 減少':current?'→ 同数':'交信なし')+'　'+previous+' → '+current+'通'
+    card.append(plot,el('span',trend,'trend'+(!limited&&current>previous?' good':'')),el('small','24h '+count+' · '+when))
+    card.title=teamLabel(team)+' · 棒1本は2時間。最新100通から集計。タップで交信地図へ'
     return card
   }))
 }
@@ -668,7 +748,8 @@ function showFlow(){
     }
   }
   const active=waits.filter(f=>f.kind==='unread'&&f.active)
-  const stalled=waits.length-active.length
+  const candidates=waits.filter(f=>f.kind!=='unread'||!f.active)
+  const stalled=candidates.length
   const repeats=flags.filter(f=>f.kind==='repeat')
   const key=JSON.stringify(waits.map(f=>[f.team,f.kind,f.from,f.to,f.at]))
   if(key!==flowKey) byId('flow').open=waits.length>0
@@ -681,16 +762,31 @@ function showFlow(){
   const stallCount=stalled||(!mark&&unread!=='—'?0:'—')
   byId('stuck').textContent=flowData?String(stallCount)+mark:flowError?'—':'…'
   byId('flowTitle').textContent=flowData?'詰まり候補 '+stallCount+' 件'+(active.length?' · 送信あり '+active.length+' 人':'')+'　未読 '+unread+' 通'+(mark?' · 一部未確認':''):flowError?'詰まりの取得に失敗':'全チームの未読と返信を確認中…'
-  waits.sort((a,b)=>Number(!!a.active)-Number(!!b.active))
-  byId('flowList').replaceChildren(...waits.slice(0,3).map(flagRow))
-  byId('extraFlags').hidden=waits.length<=3
-  byId('extraTitle').textContent='残り '+Math.max(0,waits.length-3)+' 件を表示'
-  byId('moreFlags').replaceChildren(...waits.slice(3).map(flagRow))
+  const other=byId('activeFlags')
+  other.hidden=!active.length
+  other.querySelector('summary').textContent='詰まり候補の対象外 · 未読後に送信あり '+active.length+' 人'
+  other.querySelector('div').replaceChildren(...active.map(flagRow))
+  byId('flowList').replaceChildren(...candidates.slice(0,3).map(flagRow))
+  byId('extraFlags').hidden=candidates.length<=3
+  byId('extraTitle').textContent='詰まり候補の残り '+Math.max(0,candidates.length-3)+' 件を表示'
+  byId('moreFlags').replaceChildren(...candidates.slice(3).map(flagRow))
   byId('repeatList').replaceChildren(...repeats.map(flagRow))
   byId('flowStatus').textContent=flowError?'取得失敗。前回分があれば表示しています。':!flowData?'':clock.format(flowData.at)+' 確認'+(failed.length?'　未確認 '+failed.map(teamLabel).join('、'):'　agmsgの集計完了')
   const incomplete=snapshot?.daemon?.seats.some(s=>'inboxScan' in s&&(!s.inboxScan||s.inboxScan.partial||s.inboxScan.gaps))
   byId('atAGlance').textContent=[callPartial?'__RECIPIENT__ 宛て':'',flowError?'詰まり':flowData&&failed.length?failed.map(teamLabel).join('、'):'',incomplete||!snapshot?.daemon?'空振り':''].filter(Boolean).join('・').replace(/^(.+)$/,'* 一部未確認　$1')
   return repeats
+}
+function showDelivery(report){
+  const box=byId('delivery'),lines=[]
+  const labels={missing:'通知先が未登録',unknown:'通知先を確認できません',unreachable:'通知が届いていません'}
+  for(const item of report?.items||[]){
+    const start=new Date(item.since).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
+    lines.push(item.team+' / '+item.name+'　'+labels[item.kind]+'（'+start+'から・日本時間）')
+  }
+  if(lines.length) lines.unshift('通知の配送警告　'+lines.length+'件')
+  if(!report||report.incomplete) lines.push(lines.length?'ほかの配送警告は一部確認できません':'配送警告を確認できません')
+  box.textContent=lines.join('\n')
+  box.hidden=!lines.length
 }
 function showLoops(service){
   const repeats=showFlow()
@@ -701,14 +797,13 @@ function showLoops(service){
   const running=service?.text?.startsWith('agmsgd is running')&&guards.length>0
   const status=running?'通知の集約 '+(holding.length?'処理中 '+holding.length+' 件':'有効')+' · 起動後 '+batches+' 回':'通知の集約状態を確認できません'
   const guardList=byId('guardList')
-  byId('batches').textContent=running?batches:'—'
-  byId('autoTitle').textContent=running?'自動集約 ON　'+batches+' 回'+(holding.length?' · 集約中 '+holding.length+' 件':''):'自動集約の状態を確認できません'
+  byId('autoTitle').textContent=running?'起動後 '+batches+' 回'+(holding.length?' · 集約中 '+holding.length+' 件':''):'未確認'
   guardList.replaceChildren(el('small',status,running?'good':'warn'))
   for(const s of guards.filter(s=>s.inboxGuard.count)){
     const g=s.inboxGuard
     guardList.append(el('small',teamLabel(s.team)+' / '+s.name+'　'+g.count+' 回 · '+day.format(g.last)+' '+clock.format(g.last)+(g.holding?' · 集約中':'')))
   }
-  guardList.append(el('small','前回分が未読の間は追加通知をまとめます。既読後または最長3分後に、残っている新着だけを通知します。'))
+  guardList.append(el('small','前回分が未読の間は追加通知をまとめます。このパッチの集約上限はCodexが15分、Claude Codeが3分です。既読後は残った新着を次の巡回で通知します。'))
   const hits=seats.filter(s=>s.inboxScan?.alert).sort((a,b)=>b.inboxScan.alert.last-a.inboxScan.alert.last)
   const box=byId('loops')
   const key=JSON.stringify([hits.map(s=>[s.team,s.name,s.inboxScan.alert.start]),repeats])
@@ -723,7 +818,7 @@ function showLoops(service){
   const gaps=seats.filter(s=>s.inboxScan?.gaps)
   const pending=seats.filter(s=>s.inboxScan?.running)
   const uncertain=gaps.length||partial||read<seats.length||flowError||!flowData||flowData.groups.some(g=>!g.messages)
-  byId('issues').textContent=!read&&!flowData?'—':(hits.length+repeats.length)+(uncertain?'*':'')
+  byId('issues').textContent=!read&&!flowData?'未確認':(hits.length+repeats.length)+' 件'+(uncertain?' · 一部未確認':'')
   byId('loopCoverage').textContent='Codex / Claude Code　記録取得 '+read+' / '+seats.length+' 件'+(partial?'（一部判定できない記録あり '+partial+' 件）':'')
   byId('loopCoverage').textContent+=(gaps.length?'。直近24時間の受信箱確認で結果不明　'+gaps.map(s=>s.name+' '+s.inboxScan.gaps+'件').join('、'):'')+
     (pending.length?'。結果待ち　'+pending.map(s=>s.name).join('、'):'')
@@ -972,6 +1067,7 @@ function render(data){
   byId('team').options[0].text='全社'
   byId('scope').textContent=data.teams.length+' チーム · 全社集計'
   const service=data.daemon
+  showDelivery(service?.delivery)
   showLoops(service)
   showChats(service)
   showDecisions()
@@ -984,6 +1080,9 @@ function render(data){
   if(service&&!live) alerts.push(service.text)
   if(!data.members) alerts.push('メンバー一覧を取得できません')
   byId('notice').textContent=alerts.join(' ／ ')
+  const history=service?.history||[]
+  byId('diagnostics').hidden=!history.length
+  byId('diagnostics').querySelector('div').textContent=history.join('\n')
   byId('stamp').textContent=clock.format(data.at)+' 更新'
   if(wide){
     drawSky()
@@ -1042,6 +1141,12 @@ let saving=false
 let revision=0
 function openCalls(){return calls.filter(item=>!item.done)}
 const decisionTag=/^\s*(?:【(判断|承認|質問|相談|依頼|確認)】|(?!【(?:完了|報告|異常)】)[\s\S]*[？?]\s*$)/
+function ageLabel(ms){
+  if(!Number.isFinite(ms)||ms<0) return '時刻不明'
+  const days=Math.floor(ms/86400000)
+  if(days) return days===1?'昨日':days+'日前'
+  return duration(ms)+'前'
+}
 function duration(ms){
   if(!Number.isFinite(ms)||ms<0) return '不明'
   if(ms<60000) return Math.floor(ms/1000)+'秒'
@@ -1064,6 +1169,13 @@ function pullLinks(refs){
   return row
 }
 const routeReasons={pipe_missing:'通知先が消失',ambiguous:'会話が複数一致',no_session:'稼働会話と一致せず',no_route:'通知先を確認できず',unverified:'通信先の照合不可',read_failed:'記録の読取失敗',no_transcript:'会話記録を特定できず'}
+function questionLine(item){
+  const refs=(item.refs||[]).map(ref=>ref.replace(/^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/,'$1 PR #$2'))
+  const action=item.operation||({'マージの判断':'マージ','モデル指定':'モデルを選択','予算の確認':'予算を決定','配備・公開の判断':'配備・公開','承認の確認':'承認','進め方の確認':'作業を進める'})[item.reason]
+  if(!action) return (refs.join('・')||'対象不明')+' · 判断内容は会話で確認'
+  const ask=action==='モデルを選択'?'どのモデルを使うか':action==='予算を決定'?'予算をいくらにするか':action==='作業を進める'?'作業を進めるか':action+'するか'
+  return (refs.length?refs.join('・')+' · ':'')+ask+(!refs.length&&!['モデルを選択','予算を決定'].includes(action)?'（対象は会話で確認）':'')
+}
 function showDecisions(){
   const now=Date.now()
   const seats=snapshot?.daemon?.seats.filter(s=>s.label==='Codex'||s.label==='Claude Code')||[]
@@ -1087,14 +1199,14 @@ function showDecisions(){
   for(const item of inferred.sort((a,b)=>a.at-b.at)){
     const card=el('article','','item')
     const head=el('div','','row')
-    head.append(el('b','推定 · '+item.reason,'warn'),el('small',duration(now-item.at)+'前','push'))
-    card.append(workLink(item.seat,head,el('small',identity(item.seat))),pullLinks(item.refs))
+    head.append(el('b','推定 · '+item.reason,'warn'),el('small',ageLabel(now-item.at),'push'))
+    card.append(workLink(item.seat,head,el('span',questionLine(item),'question'),el('small',identity(item.seat))),pullLinks(item.refs))
     box.append(card)
   }
   const blockCard=b=>{
     const card=el('article','','item')
     card.append(workLink(b.seat,el('b',b.integrated?'統合を確認 · '+identity(b.seat):b.reason+' · '+identity(b.seat),b.integrated?'':'warn'),
-      el('small',b.integrated?timestamp(b.integrated)+'　ローカルの origin/dev':duration(now-b.at)+'前の報告'+(b.integrated===null?' · 統合履歴の取得失敗':''))),pullLinks(b.refs))
+      el('small',b.integrated?timestamp(b.integrated)+'　ローカルの origin/dev':ageLabel(now-b.at)+'の報告'+(b.integrated===null?' · 統合履歴の取得失敗':''))),pullLinks(b.refs))
     return card
   }
   byId('blocks').replaceChildren(...(blocked.length?[el('h3','保留・経過確認 '+blocked.length+' 件'),...blocked.sort((a,b)=>a.at-b.at).map(blockCard)]:[]))
@@ -1113,7 +1225,9 @@ function showDecisions(){
   const explicit=requests.length||(callsLoaded&&callsCovered&&!callPartial?0:'—')
   const estimated=inferred.length||(partial?'—':0)
   const mark=partial||callPartial||!callsLoaded?'*':''
-  byId('decisions').textContent=explicit+'/'+estimated+mark
+  byId('decisions').setAttribute('aria-label','依頼 '+explicit+' 件、推定 '+estimated+' 件'+(mark?'、一部未確認':''))
+  byId('explicitCount').textContent=explicit
+  byId('estimatedCount').textContent=estimated+mark
   byId('actionCount').textContent='依頼 '+explicit+' · 推定 '+estimated
   byId('actionStatus').textContent='会話 '+visible.length+'/'+seats.length+' 件を取得'+(partial?'（一部未確認）':'')+
     (callsFailed?' · 直接の依頼を取得できません'+(callsLoaded?'（前回分）':''):!callsLoaded?' · 直接の依頼を確認中':callPartial?' · 直接の依頼に未確認あり':'')+
@@ -1132,14 +1246,19 @@ let callsLoaded=false,callsFailed=false,callsCovered=false
 function callRow(item){
   const article=el('article','','item')
   const kind=item.body.match(/^【(異常|承認|判断|質問|相談|依頼|確認|完了)】/)?.[1]||'連絡'
-  const elapsed=duration(Date.now()-date(item.at))
-  const age=elapsed==='不明'?'時刻不明':elapsed+'前'
+  const age=ageLabel(Date.now()-date(item.at))
+  const body=item.body.replace(/^【(異常|承認|判断|質問|相談|依頼|確認|完了)】/,'').trim()||kind
+  const [first,...rest]=body.replace(/^件名[:：]\s*/,'').split(/\r?\n/)
+  const chars=Array.from(first)
+  const title=chars.slice(0,60).join('')+(chars.length>60?'…':'')
+  const detail=chars.length>60?body:rest.join('\n').trim()
   article.append(workLink(chatFor(item.team,item.from),el('b',(decisionTag.test(item.body)?'依頼 · ':'')+kind+'　'+item.from,kind==='異常'?'urgent':''),
     el('small',teamLabel(item.team)+'　'+timestamp(item.at)+'　'+age),
-    el('div',item.body.replace(/^【(異常|承認|判断|質問|相談|依頼|確認|完了)】/,'').trim()||kind,'message')))
+    el('div',title,'message question'),...(detail?[el('div',detail,'message')]:[])))
   if(item.evidence&&!item.done){
     const e=item.evidence
-    if(e.source==='git') article.append(el('small',timestamp(e.integrated)+'　origin/'+e.branch+' でマージを確認。配備状況は未確認です。'))
+    if(e.source==='response') article.append(el('small',timestamp(e.reply)+'　同じ会話に回答あり。作業の完了は未確認です。'))
+    else if(e.source==='git') article.append(el('small',timestamp(e.integrated)+'　origin/'+e.branch+' でマージを確認。配備状況は未確認です。'))
     else article.append(el('small',timestamp(e.reply)+' 入力 → '+timestamp(e.action)+' 操作 → '+timestamp(e.at)+' 関連する完了報告'+(e.integrated?' → '+timestamp(e.integrated)+' 統合を確認':e.integrated===null?' · 統合履歴の取得失敗':'')),pullLinks(e.refs))
   }
   if(decisionTag.test(item.body)){
@@ -1224,7 +1343,68 @@ async function readCalls(){
     byId('callStatus').textContent=callsLoaded?'取得失敗。前回分を表示しています。':'取得できません。'
   }finally{reading=false}
 }
-async function refresh(){
+const questionView='__QUESTION_DISCOVERY__'
+let discoveringQuestions=false
+async function loadQuestions(){
+  if(!['pc','phone'].includes(questionView)||discoveringQuestions)return
+  discoveringQuestions=true
+  byId('extraQuestions').hidden=false
+  const jump=byId('qjump')
+  jump.hidden=false
+  jump.textContent='追加候補を確認中…'
+  const status=byId('qstatus'),count=byId('qcount'),list=byId('qrows')
+  count.textContent=list.childElementCount?'前回の結果':''
+  status.className=''
+  status.textContent='過去24時間の会話を確認中…　一次判定で分からないものはJevで判定します。'
+  try{
+    const r=await fetch('/questions',{method:'POST',headers:{'X-Monitor':'1'}})
+    if(!r.ok)throw Error()
+    const {at,stats:s,rows}=await r.json()
+    const items=rows.map(row=>{
+      const node=el('div','','qitem'),info=el('div','','qinfo')
+      const valid=/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(row.id)
+      info.append(el('b',row.project||'プロジェクト不明'),el('span','　'+row.kind))
+      for(const q of row.questions){
+        const label=q.uncertain?'要確認':q.blocking?'返答待ちの可能性':'質問候補'
+        info.append(el('small',timestamp(q.at).replace('\n',' ')+'　'+q.reason+' · '+(q.via==='jev'?'Jev':'一次判定')+' · '+label,q.uncertain?'warn':''))
+      }
+      if(valid)info.append(el('code',row.id))
+      node.append(info)
+      if(questionView==='phone')return node
+      if(valid&&row.kind==='Codex'){
+        const a=el('a','元の会話へ','qopen')
+        a.href='codex://threads/'+row.id
+        node.append(a)
+      }else if(valid&&row.kind==='Claude'){
+        const copy=el('button','再開コマンドをコピー')
+        copy.onclick=async()=>{
+          const cmd='claude --resume '+row.id
+          try{await navigator.clipboard.writeText(cmd);copy.textContent='コピー済み'}
+          catch{copy.replaceWith(el('code',cmd))}
+        }
+        node.append(copy)
+      }
+      return node
+    })
+    list.replaceChildren(...items)
+    const incomplete=s.failed+s.partial+s.limited+s.unavailable
+    count.textContent='追加候補 '+rows.length+' 会話'
+    jump.textContent='追加候補　'+rows.length+' 会話'+(incomplete?'（一部未確認）':'')+' ↓'
+    status.textContent=timestamp(at).replace('\n',' ')+' 時点 · 過去24時間 · 対象 '+s.total+' ／ 対話あり '+s.read+' ／ 対話未確認 '+s.skipped+' · 手動更新'
+    status.textContent+='。直近2回のやり取りと、それ以前の一次判定候補を確認。'
+    if(incomplete){
+      status.className='warn'
+      status.textContent+='　未確認あり（取得失敗 '+s.failed+'、一部読取 '+s.partial+'、読取上限 '+s.limited+'、Jev未判定 '+s.unavailable+'）'
+    }
+    if(questionView==='phone'&&rows.length)list.append(el('small','返信や承認はPCで元の会話を確認してから行ってください。'))
+    else if(rows.some(row=>row.kind==='Claude'))list.append(el('small','Claudeは元のプロジェクトで再開コマンドを実行できます。'))
+  }catch{
+    status.className='warn'
+    jump.textContent='追加候補は未確認 ↓'
+    status.textContent='追加の質問は取得できませんでした。上部の「更新」で再確認できます。'
+  }finally{discoveringQuestions=false}
+}
+async function refresh(extra=false){
   if(byId('refresh').disabled||switching) return
   byId('refresh').disabled=byId('team').disabled=true
   byId('refresh').textContent='取得中…'
@@ -1232,9 +1412,11 @@ async function refresh(){
     const before=snapshot
     const data=await requestTeam(byId('team').value||snapshot?.team||'')
     if(before===snapshot&&!switching) render(data)
-    readCalls()
+    const calls=readCalls()
+    if(extra)calls.then(loadQuestions)
     if(snapshot) loadSky()
   }catch{
+    if(extra)loadQuestions()
     invalidateRoutes()
     if(snapshot) byId('team').value=snapshot.team
     byId('state').textContent='更新できません'
@@ -1248,11 +1430,16 @@ async function refresh(){
     byId('refresh').textContent='更新'
   }
 }
-byId('team').onchange=()=>byId('team').value?enterTeam(byId('team').value):byId('wideTab').click()
-byId('refresh').onclick=refresh
+byId('team').onchange=async()=>{
+  const team=byId('team').value
+  if(team) await enterTeam(team)
+  else byId('wideTab').click()
+  if(team?(!wide&&snapshot.team===team):wide) byId('atlasNav').scrollIntoView({block:'start'})
+}
+byId('refresh').onclick=()=>refresh(true)
 byId('filter').onchange=historyList
 setInterval(()=>{if(!document.hidden) refresh()},15000)
 document.addEventListener('visibilitychange',()=>{if(!document.hidden) refresh()})
-refresh()
+refresh(true)
 </script>
 </html>

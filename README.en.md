@@ -81,7 +81,7 @@ Double-click the icon to open the dashboard. Right-click to refresh the status o
 
 ## Connect your phone
 
-To show selected teams on the dashboard, add `"activityTeams": ["orchard", "harbor"]` to `monitor.local.json` and restart. Each bar covers two hours, newest on the right. Tap a team to see its map. The 24-hour count uses the latest 100 messages, so older bars can be incomplete at 100+. The dashboard omits missing-recipient warnings for these teams and still shows retrieval failures and potential delays.
+The dashboard compares the latest two hours with the preceding two for every team. It skips the comparison if the last 100 messages cover less than four hours. The team selector changes only the map. Each bar covers two hours, newest on the right. Tap a team to see its map. The 24-hour count uses the latest 100 messages, so older bars can be incomplete at 100+. The dashboard omits missing-recipient warnings for teams listed in `activityTeams` in `monitor.local.json` and still shows retrieval failures and potential delays.
 
 By default only the PC can connect. To use Tailscale, save this example as `monitor.local.json`, replace both addresses with your devices’ Tailscale IPv4 addresses and restart the monitor.
 
@@ -96,6 +96,10 @@ By default only the PC can connect. To use Tailscale, save this example as `moni
 With Tailscale connected on both devices, visit `http://100.64.0.10:19580/` on your phone, substituting the PC’s address. Access is limited to the PC and the specified phone. The dashboard has no login of its own. Keep it off the public internet and avoid port forwarding.
 
 ## What the dashboard counts
+
+“Reply in the same conversation” means the monitor matched a Codex send record to a form response or a specific instruction within the next eight hours. Review it in the progress list. This does not establish approval or completion. Only a manual action marks the request done.
+
+Matching runs locally. The first scan reads up to the last 768 MiB of each relevant transcript, then processes new entries. It can miss older records, replies in other chats and short answers such as “OK”.
 
 The top panel (あなたが動かせる仕事) combines explicit requests with possible decisions inferred from the latest assistant messages. The screenshots predate this panel. It tracks the latest inferred request per conversation without a 24-hour expiry. The initial scan reads up to 32 MiB per transcript and then follows appends. Older requests outside this window can be lost after restart, rotation or a large append.
 
@@ -112,7 +116,7 @@ The activity section (入力後の動き) shows the most recent observed sequenc
 - On Windows, Claude Code destinations are checked against live sessions and named pipes without sending a test message. A missing endpoint disables the conversation link. Confirm the registration in the original session.
 - The loop panel lists checks with unknown outcomes over the past 24 hours separately from transcript coverage. Background jobs count as empty only with a matching receipt. Updates read appended bytes, including any unfinished line from the previous read.
 - **Empty inbox loops** appear after three consecutive empty inbox checks following notifications. The monitor examines the available portion of each current Codex or Claude Code transcript within a 24-hour window. Some logs and formats may be unavailable.
-- **Batched notifications** require the optional `agmsg-v1.9.5-inbox-guard.patch` for agmsgd. Apply it separately to group additional notifications for up to three minutes while an earlier one remains unread. The count starts when the daemon starts.
+- **Batched notifications** require the optional `agmsg-v1.9.5-inbox-guard.patch` for agmsgd. Apply it separately to group additional notifications for up to 15 minutes on Codex and three minutes on Claude Code while an earlier message remains unread. After a read, remaining new messages are eligible on the next scan. If a notification is lost, this can delay the next one. The count starts when the daemon starts.
 - After an uncertain Codex or Claude delivery, the daemon waits 30 seconds before retrying for the same destination and cursor. Restarting clears the delay. When a seat moves to another Codex thread or Claude session, the new recipient gets one reminder for outstanding unread messages. Reconnecting the same session or waiting does not trigger reminders. If a legacy receipt cannot identify the previous recipient, the daemon waits for new mail.
 
 ## Data and privacy
@@ -164,7 +168,7 @@ Check `missing` and `failed` even when `calls` is empty. `missing` lists teams w
 
 ## Tests and upstream code
 
-Run `node --test decisions.test.mts check.test.mts flow.test.mts empty-inbox.test.mts wake.test.mts` with synthetic data.
+Run `node --test decisions.test.mts check.test.mts flow.test.mts empty-inbox.test.mts wake.test.mts wake-comment.test.mts` with synthetic data.
 
 The bundled patch and its tests target [agmsg v1.9.5](https://github.com/fujibee/agmsg/tree/v1.9.5). See [LICENSE.agmsg](LICENSE.agmsg) for upstream copyright and license terms.
 

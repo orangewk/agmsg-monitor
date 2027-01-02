@@ -1,5 +1,5 @@
 // Keep only timing, a fixed reason and explicit pull-request references.
-type Request = {at:number, reason:string, refs:string[], reply?:number}
+type Request = {operation?:string, at:number, reason:string, refs:string[], reply?:number}
 type Step = Request & {reply:number, action:number}
 export type Decisions = {pending?:Request, last?:Step,blocks?:Request[]}
 
@@ -26,12 +26,55 @@ function request(text:string,at:number):Request|undefined {
     /選んで|選択|判断|指示|どちら|決めて|decision/i.test(ask)?'方針の判断':''
   if(!reason) return
   const refs=refsOf(lines.slice(i,i+2).filter((s,j)=>!j||/^https?:\/\/\S+$/.test(s)).join(" "))
-  return {at,reason,refs}
+  // Fixed vocabulary only. Never return transcript excerpts.
+  const verbs=[
+    [/再起動/,'再起動'],[/再登録/,'再登録'],[/削除/,'削除'],[/再開/,'再開'],
+    [/停止/,'停止'],[/レビュー/,'レビュー'],[/実装/,'実装'],[/検証|テスト/,'検証'],
+    [/配備|デプロイ|deploy/i,'配備'],[/公開|publish/i,'公開'],[/リリース/,'リリース'],
+    [/プッシュ|push/i,'プッシュ'],[/更新/,'更新'],[/再試行/,'再試行']
+  ] as const
+  const actions=verbs.filter(([pattern])=>pattern.test(ask))
+  return reason!=='マージの判断'&&actions.length===1&&!/しない|せず|不要|ではなく|以外|しません/.test(ask)
+    ? {at,reason,refs,operation:actions[0][1]} : {at,reason,refs}
 }
 
 type Evidence={subjects:Subject[],at:number,reply:number,action:number,refs:string[],report:string,question:string,asked:number}
 // Text used for matching must never be serialized to a client.
 const evidence=new WeakMap<Decisions,Evidence[]>()
+// Only the pending object in this transcript can own a deployment report.
+// The per-request key survives incremental scans; no text is exposed to clients.
+type Deployment={repo:string,source:string,release:string,at:number}
+const deployments=new WeakMap<Request,Deployment>()
+function singlePull(text:string){
+  const refs=refsOf(text)
+  if(refs.length!==1) return
+  return /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/.exec(refs[0])
+}
+function recordDeployment(pending:Request,question:string,report:string,at:number){
+  if(pending.reply||at<=pending.at||pending.reason!=='方針の判断') return
+  if(!/配備準備/.test(question)||!/dev統合と初見試遊の判断待ち/.test(question)) return
+  if(/[?？]|別件|承認待ち/.test(question)||/別件|失敗|未実施|中止/.test(report)) return
+  const from=singlePull(question),to=singlePull(report)
+  if(!from||!to||from[1]!==to[1]||from[2]===to[2]) return
+  // A release checklist can also name individual issues in its bullet list.
+  const plain=(text:string)=>text.replace(/https?:\/\/\S+/g,'')
+  if([...plain(question).split('\n').filter(line=>!/^\s*[-*] /.test(line)).join('\n').matchAll(/#(\d+)\b/g)].some(m=>m[1]!==from[2])) return
+  if([...plain(report).matchAll(/#(\d+)\b/g)].some(m=>m[1]!==to[2])) return
+  const id=/^#(\d+)\s*本番配備(?:完了です|が完了しました|済みです)。/.exec(report.trim())?.[1]
+  if(id!==to[2]||/判断待ち|保留|取り消|ロールバック|切り戻|未完了|[?？]/.test(report)) return
+  if(!/(?:^|[。\n])\s*初見試遊で(?:は|も)?[^。\n]{0,90}(?:到達しました|成功しました|合格しました)。/.test(report)) return
+  deployments.set(pending,{repo:from[1],source:from[2],release:id,at})
+}
+export async function reconcileDeployment(view:Decisions,
+  includes:(repo:string,source:string,release:string,start:number,end:number)=>Promise<boolean>){
+  const pending=view.pending
+  if(!pending) return
+  const d=deployments.get(pending)
+  if(!d||d.at>Date.now()) return
+  // Only change the snapshot. Never synthesize an answer or resolve explicit calls.
+  if(await includes(d.repo,d.source,d.release,pending.at,d.at)&&view.pending===pending)
+    view.pending=undefined
+}
 function refsOf(text:string){
   const refs=text.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*\b|\bPR(?:[ \t]*#|[ \t]+)[1-9]\d*\b/gi)??[]
   return [...new Set(refs.map(ref=>ref.replace(/^PR[ \t]+(?=\d)/i,'PR #')))].slice(0,3)
@@ -147,6 +190,7 @@ export function decisionTracker(){
     const prose=clean.split('\n').filter(s=>!/^\s*[|>]/.test(s)).join('\n')
     const next=request(prose,at)
     const hold=block(prose,at)
+    if(pending&&!next&&!hold) recordDeployment(pending,question,prose,at)
     const refs=refsOf(prose)
     const completed=/(?:マージ|統合|反映|修正|実装|配備|完了|採用|解消|公開|再開|解除)(?:済み|しました|されました)/.test(prose)
     const reportTopic=subject(prose,refs)

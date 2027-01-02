@@ -30,6 +30,22 @@ async function checkedOrigin(cwd:string,repo:string){
   if(origin.stdout.trim().replace(/\.git$/,'')!=='https://github.com/'+repo) throw Error('origin mismatch')
   return options
 }
+// Check only commits introduced by this particular production merge.
+export async function deploymentIncludes(repo:string,source:string,release:string,start:number,end:number,
+  projects?:Record<string,string>){
+  const cwd=projects?.[repo]
+  if(!cwd||!/^\d+$/.test(source)||!/^\d+$/.test(release)) return false
+  try{
+    const opts=await checkedOrigin(cwd,repo)
+    const {stdout}=await run('git',['log','--first-parent','--merges','-2','--format=%ct %P',
+      '--grep=^Merge pull request #'+release+' from ','refs/remotes/origin/main','--'],opts)
+    const merge=/^(\d+) ([a-f0-9]{40,64}) ([a-f0-9]{40,64})$/.exec(stdout.trim())
+    if(!merge||Number(merge[1])*1000<=start||Number(merge[1])*1000>end) return false
+    const range=await run('git',['log','--first-parent','-1500','--format=%ct %s',merge[2]+'..'+merge[3],'--'],opts)
+    const prepared=mergedPulls(range.stdout).get(source)
+    return !!prepared&&prepared>start&&prepared<=Number(merge[1])*1000
+  }catch{return false}
+}
 async function history(cwd:string,repo:string){
   const options=await checkedOrigin(cwd,repo)
   const {stdout}=await run('git',['log','-1500','--format=%ct %s','refs/remotes/origin/dev','--'],options)
