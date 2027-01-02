@@ -122,7 +122,7 @@ export function busSummary(dir: string, team?: string, now = Date.now()) {
 // Asks addressed to a person (the monitor's recipient, e.g. orange), without bodies.
 // Only the leading tag, the subject the sender marked as one and explicit pull-request references leave the client.
 type Call = {team: string, from: string, at: string, tag: string, subject: string | null, refs: string[], key: string, maybe_answered: boolean}
-const callWindow = 7 * 86400000
+export const callWindow = 7 * 86400000
 const tags = /^【(判断|承認|質問|相談|依頼|確認)】/
 // The sender writes "【判断】件名: ..." on the first line. Nothing is guessed from the rest of the body.
 const subjectLine = /^[ \t\u3000]*【(?:判断|承認|質問|相談|依頼|確認)】[ \t\u3000]*件名[ \t\u3000]*[:：]([^\r\n\u2028\u2029]*)/

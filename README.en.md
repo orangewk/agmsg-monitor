@@ -168,7 +168,7 @@ Check `missing` and `failed` even when `calls` is empty. `missing` lists teams w
 
 ## Tests and upstream code
 
-Run `node --test decisions.test.mts check.test.mts flow.test.mts empty-inbox.test.mts` with synthetic data.
+Run `node --test decisions.test.mts check.test.mts flow.test.mts empty-inbox.test.mts wake.test.mts wake-comment.test.mts` with synthetic data.
 
 The bundled patch and its tests target [agmsg v1.9.5](https://github.com/fujibee/agmsg/tree/v1.9.5). See [LICENSE.agmsg](LICENSE.agmsg) for upstream copyright and license terms.
 

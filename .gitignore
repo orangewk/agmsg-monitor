@@ -21,6 +21,9 @@
 !docs/overview-en.png
 !docs/team-en.png
 !decisions.mts
+!wake.mts
+!wake-comment.test.mts
+!Install-Wake.ps1
 !decisions.test.mts
 !monitor.test.mts
 !mobile.check.cjs
