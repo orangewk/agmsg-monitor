@@ -20,15 +20,21 @@ function setup(t: TestContext) {
     db.prepare("INSERT INTO events (type,id,team,from_agent,to_agent,body,at) VALUES ('message_sent',?,?,?,?,?,'2026-01-01T00:00:00Z')")
       .run(`id-${next}`, team, from, to, body)
     db.close()
-    return createHash('sha256').update(JSON.stringify([team, `id-${next++}`, '2026-01-01T00:00:00Z', from])).digest('hex')
+    const key = createHash('sha256').update(JSON.stringify([team, `id-${next++}`, '2026-01-01T00:00:00Z', from])).digest('hex')
+    sent.push({key, team})
+    return key
   }
   const comments: string[] = []
   const failed: string[] = []
+  const sent: {key: string, team: string}[] = [] // listed unless the team failed or the key is hidden
   const calls: {key: string, team: string}[] = []
+  const hidden = new Set<string>()
+  const settled: string[] = []
   const fail = {list: false, publish: false, before: false, after: false, lookup: false}
   let published = 0
   const board: Board = {
-    async list() { if (fail.list) throw new Error('list'); return {at: 'now', failed: [...failed], calls: [...calls]} },
+    async list() { if (fail.list) throw new Error('list'); return {settled: [...settled], list: {at: 'now', failed: [...failed],
+      calls: [...calls, ...sent.filter(call => !failed.includes(call.team) && !hidden.has(call.key) && !settled.includes(call.key))]}} },
     async publish() { if (fail.publish) throw new Error('publish'); published++ },
     async hasComment(marker) { if (fail.lookup) throw new Error('lookup'); return comments.some(body => body.includes(marker)) },
     async comment(body) {
@@ -42,7 +48,7 @@ function setup(t: TestContext) {
   let clock = 1e12
   const run = (state = open()) => wake(root, 'sora', statePath, state, board, 'nami: {count} new', () => clock)
   const later = (ms: number) => { clock += ms }
-  return {root, statePath, send, comments, fail, failed, calls, board, open, run, later, published: () => published}
+  return {root, statePath, send, comments, fail, failed, calls, hidden, settled, board, open, run, later, published: () => published}
 }
 
 test('asks that were there before the first run wake no one', async t => {
@@ -311,6 +317,66 @@ test('an ask that is listed although its team is in failed is announced at once'
   s.send('【質問】読めなかった分')
   assert.equal((await s.run(state))?.count, 1)
   assert.equal(state.left.length, 1)
+})
+
+test('an ask missing from a list without failures waits until it is listed, and is announced once', async t => {
+  const s = setup(t)
+  const state = s.open()
+  s.failed.push('demo')
+  const key = s.send('【質問】読み取りの途中に届いた')
+  assert.equal(await s.run(state), null)
+  s.failed.length = 0
+  s.hidden.add(key) // the team reads fine again, but the list is older than the ask
+  const again = s.open()
+  assert.equal(await s.run(again), null)
+  assert.equal(s.comments.length, 0)
+  assert.deepEqual(loadState(s.statePath)?.left.map(ask => ask.key), [key])
+  s.hidden.clear()
+  assert.equal((await s.run(again))?.count, 1)
+  assert.equal(await s.run(again), null)
+  assert.equal(s.comments.length, 1)
+})
+
+test('without any failure, a listed ask goes first and a missing one follows by itself', async t => {
+  const s = setup(t)
+  const state = s.open()
+  t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1e12})
+  const counts: number[] = []
+  const {look} = runner(s.root, 'sora', s.statePath, state, s.board, 'x', () => {}, batch => { counts.push(batch.count); return true })
+  const pass = async (minutes: number) => { for (let i = 0; i < minutes; i++) { t.mock.timers.tick(60_000); await flush() } }
+  s.send('【質問】載っている')
+  s.hidden.add(s.send('【質問】まだ載っていない'))
+  look()
+  await pass(5)
+  assert.deepEqual(counts, [1])
+  s.hidden.clear()
+  await pass(50)
+  assert.deepEqual(counts, [1]) // the spacing holds
+  await pass(3 * 60)
+  assert.deepEqual(counts, [1, 1])
+})
+
+test('asks that are done or too old for the list are neither announced nor kept', async t => {
+  const s = setup(t)
+  const state = s.open()
+  s.settled.push(s.send('【質問】済み'))
+  s.hidden.add(s.send('【質問】一覧に載らないまま'))
+  const at = Date.parse('2026-01-01T00:00:00Z')
+  const run = (now: number) => wake(s.root, 'sora', s.statePath, state, s.board, 'x', () => now)
+  assert.equal(await run(at + 7 * 86400_000), null)
+  assert.equal(state.left.length, 1)
+  assert.equal(await run(at + 7 * 86400_000 + 1), null)
+  assert.equal(state.left.length, 0)
+  assert.equal(s.comments.length, 0)
+})
+
+test('the monitor tells done asks apart, and they stay out of the list', async t => {
+  const item = (key: string, done: boolean) => ({key, team: 'demo', from: 'umi', at: new Date().toISOString(), body: '【質問】届きますか', done})
+  t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({items: [item('1', false), item('2', true)], missing: [], failed: []})))
+  const {list, settled} = await githubBoard('o/r', 3, 'a/pc.json').list()
+  assert.deepEqual(list.calls.map(call => call.key), ['1'])
+  assert.deepEqual(settled, ['2'])
+  assert.doesNotMatch(JSON.stringify(list), /settled|"2"/)
 })
 
 test('a new ask does not wait for the ones that cannot be shown', async t => {

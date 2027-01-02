@@ -6,7 +6,8 @@
 // A repeat looks for the batch's marker on the pull request first, so it does not post twice.
 // During the quiet hours nothing is posted; what arrived then becomes one comment when they end.
 // A store or a team that cannot be read is left behind on its own, and the others go on.
-// An ask whose team the list could not read is kept in left, and is announced once the list can show it.
+// An ask that is neither in the list nor known as settled is kept in left, and is announced once the list shows it.
+// That a team did not fail proves nothing: the monitor reads the teams in turn, so its list can be older than the ask.
 // One gap remains: a comment GitHub accepted but still does not list 10 minutes later is posted again.
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -16,17 +17,18 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
-import { callOf, pcCalls } from './agmsg-monitor/check.mts'
+import { callOf, callWindow, pcCalls } from './agmsg-monitor/check.mts'
 
 type Cursors = Record<string, number>
-type Ask = {id: string, team: string, key: string}
+type Ask = {id: string, at: string, key: string}
 type Batch = {id: string, to: Cursors, left: Ask[], count: number, tried: number}
 export type State = {cursors: Cursors, left: Ask[], batch: Batch | null, lastWake: number}
 type Listed = {key: string, team: string}
 type List = {at: string, failed: string[], calls: Listed[]}
 export type Quiet = [from: number, to: number] // local hours, such as 22 and 8
 export type Board = {
-  list: () => Promise<List>
+  // settled: keys the monitor knows but leaves out of the list, such as asks marked done. They are not published.
+  list: () => Promise<{list: List, settled: string[]}>
   publish: (list: List) => Promise<void>
   hasComment: (marker: string) => Promise<boolean>
   comment: (body: string) => Promise<void>
@@ -63,7 +65,7 @@ export function scan(root: string, recipient: string, cursors: Cursors) {
         const [id, team, from, at] = [row.id, row.team, row.from_agent, row.at].map(String)
         // The same key as the monitor gives the ask in the list.
         const key = createHash('sha256').update(JSON.stringify([team, id, at, from])).digest('hex')
-        if (from !== recipient && callOf(team, from, at, row.body, key)) asks.push({id, team, key})
+        if (from !== recipient && callOf(team, from, at, row.body, key)) asks.push({id, at, key})
       }
       to[name] = end
     } catch { failed.push(name) } finally { db?.close() }
@@ -106,7 +108,7 @@ export function pending(root: string, recipient: string, state: State): {found: 
 
 // Sends one batch, or finishes the one a previous run left. Throws when a step failed; the batch then stays.
 // The state in memory changes only after the same change was saved, so a failed save repeats this batch and not the next.
-// Returns null when nothing was sent: no ask, none that the list can show yet, or the quiet hours began.
+// Returns null when nothing was sent: no ask, none that the list shows, or the quiet hours began.
 export async function wake(root: string, recipient: string, statePath: string, state: State, board: Board, text: string, now = Date.now, quiet?: Quiet): Promise<Batch | null> {
   const commit = (change: Partial<State>) => {
     saveState(statePath, {...state, ...change})
@@ -122,12 +124,14 @@ export async function wake(root: string, recipient: string, statePath: string, s
     const {to, asks} = saved ? {to: saved.to, asks: []} : scan(root, recipient, state.cursors)
     const open = [...state.left, ...asks]
     if (!saved && !open.length) return null
-    const list = await board.list()
+    const {list, settled} = await board.list()
     await board.publish(list)
     if (!saved) {
-      const shown = (ask: Ask) => !list.failed.includes(ask.team) || list.calls.some(call => call.key === ask.key)
-      const ready = open.filter(shown)
-      const left = open.filter(ask => !shown(ask))
+      const listed = new Set(list.calls.map(call => call.key))
+      // The list leaves out asks older than the window, so waiting for those would never end.
+      const over = (ask: Ask) => settled.includes(ask.key) || now() - Date.parse(ask.at) > callWindow
+      const ready = open.filter(ask => listed.has(ask.key))
+      const left = open.filter(ask => !listed.has(ask.key) && !over(ask))
       if (!ready.length) {
         commit({cursors: {...state.cursors, ...to}, left})
         return null
@@ -198,7 +202,7 @@ export function runner(root: string, recipient: string, statePath: string, state
       const now = Date.now()
       if (!found) {
         if (!state.left.length || timer) return
-        log(`asks the list cannot show yet: ${state.left.length}`)
+        log(`asks not in the list yet: ${state.left.length}`)
         onlyLeft = true
         arm(afterQuiet(Math.max(now + delay('left'), state.lastWake + spacingMs), quiet))
         return
@@ -243,7 +247,10 @@ export function githubBoard(repo: string, pull: number, file: string, call = gh)
       const response = await fetch('http://127.0.0.1:19580/calls',
         {headers: {'X-Monitor': '1'}, redirect: 'error', signal: AbortSignal.timeout(150_000)})
       if (!response.ok) throw new Error('Monitor unavailable')
-      return pcCalls(await response.json())
+      const data = await response.json()
+      const list = pcCalls(data)
+      const listed = new Set(list.calls.map(call => call.key))
+      return {list, settled: data.items.map((item: Listed) => item.key).filter((key: string) => !listed.has(key))}
     },
     async publish(list) {
       const path = `repos/${repo}/contents/${file}`
