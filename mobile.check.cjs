@@ -92,6 +92,10 @@ test('mobile requests, undo, status failures and layout',async()=>{
  })
  assert.match(await p.locator('#progressList').innerText(),/origin\/main.*マージ/)
  assert.doesNotMatch(await p.locator('#progressList').innerText(),/関連する完了報告|Invalid Date/)
+ data['/calls'].items[0].evidence={source:'response',reply:Date.now()}
+ await p.evaluate(()=>readCalls())
+ assert.match(await p.locator('#progressList').innerText(),/同じ会話に回答あり。作業の完了は未確認/)
+ assert.doesNotMatch(await p.locator('#progressList').innerText(),/操作 →|Invalid Date/)
  assert.equal(await p.locator('#progressList button').textContent(),'対応済みにする')
  assert.equal(await p.locator('#archive button').count(),0)
  assert(await p.evaluate(()=>document.documentElement.scrollWidth<=390))

@@ -75,6 +75,11 @@
 !question-jev.mts
 !questions.mts
 !questions.test.mts
+!reply-history.mts
+!reply-history.test.mts
+!verification/replies/
+!verification/replies/main.rt
+!verification/replies/check.sh
 !questions.check.cjs
 !verification/questions/
 !verification/questions/main.rt

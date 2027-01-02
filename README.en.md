@@ -97,6 +97,10 @@ With Tailscale connected on both devices, visit `http://100.64.0.10:19580/` on y
 
 ## What the dashboard counts
 
+“Reply in the same conversation” means the monitor matched a Codex send record to a form response or a specific instruction within the next eight hours. Review it in the progress list. This does not establish approval or completion. Only a manual action marks the request done.
+
+Matching runs locally. The first scan reads up to the last 768 MiB of each relevant transcript, then processes new entries. It can miss older records, replies in other chats and short answers such as “OK”.
+
 The top panel (あなたが動かせる仕事) combines explicit requests with possible decisions inferred from the latest assistant messages. The screenshots predate this panel. It tracks the latest inferred request per conversation without a 24-hour expiry. The initial scan reads up to 32 MiB per transcript and then follows appends. Older requests outside this window can be lost after restart, rotation or a large append.
 
 Progress candidates require a matching question within ten minutes of the direct request, a likely affirmative reply, a tool call within ten minutes and a related completion report. Manual marks stay unchanged. Holds and external waits appear separately. Coverage lists missing seats and counts recent Codex desktop and CLI conversations outside the registered destinations. Check a separate message bus with `--bus`.

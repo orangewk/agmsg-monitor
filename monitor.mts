@@ -9,6 +9,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { codexFile, inspectInbox } from './empty-inbox.mts'
+import { responses } from './reply-history.mts'
 import { deploymentIncludes,unseenThreads,integration,mergeProgress,confirmedMerge } from './tracking.mts'
 import { reconcileDeployment,callEvidence, uniqueEvidence, type recentDecisions } from './decisions.mts'
 import { findFlags } from './agmsg-monitor/flow.mts'
@@ -383,7 +384,14 @@ async function progressFor(items:Call[]){
   const requests=items.filter(item=>decisionTag.test(item.body))
   const conversation=uniqueEvidence(requests,evidenceFor)
   const git=await mergeProgress(requests,(repo,id)=>confirmedMerge(repo,id,settings.projects))
-  return {has:(key:string)=>conversation.has(key)||git.has(key),conversation,git}
+  const snapshot=latestSeats
+  const replies=await responses(requests,item=>{
+    if(!snapshot||Date.now()-snapshot.checkedAt>30000)return
+    const seats=snapshot.seats.filter(s=>s.team===item.team&&s.name===item.from)
+    if(seats.length===1&&seats[0].inboxScan&&'label' in seats[0]&&seats[0].label==='Codex')return transcriptIds.get(seats[0])
+  })
+  if(!snapshot||Date.now()-snapshot.checkedAt>30000||latestSeats!==snapshot)replies.clear()
+  return {has:(key:string)=>conversation.has(key)||git.has(key)||replies.has(key),conversation,git,replies}
 }
 async function summary(){
   const now=Date.now()
@@ -457,7 +465,7 @@ const handle: RequestListener = async (req, res) => {
       const items = await Promise.all(result.items.map(async item=>{
         const evidence=progress.conversation.get(item.key)
         const integrated=evidence?await integration(evidence.refs,Date.parse(item.at),settings.projects):undefined
-        return {...item,done:answered.has(item.key),evidence:evidence?{...evidence,integrated}:progress.git.get(item.key)}
+        return {...item,done:answered.has(item.key),evidence:evidence?{...evidence,integrated}:progress.git.get(item.key)??progress.replies.get(item.key)}
       }))
       res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({...result,items}))
       return

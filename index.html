@@ -1257,7 +1257,8 @@ function callRow(item){
     el('div',title,'message question'),...(detail?[el('div',detail,'message')]:[])))
   if(item.evidence&&!item.done){
     const e=item.evidence
-    if(e.source==='git') article.append(el('small',timestamp(e.integrated)+'　origin/'+e.branch+' でマージを確認。配備状況は未確認です。'))
+    if(e.source==='response') article.append(el('small',timestamp(e.reply)+'　同じ会話に回答あり。作業の完了は未確認です。'))
+    else if(e.source==='git') article.append(el('small',timestamp(e.integrated)+'　origin/'+e.branch+' でマージを確認。配備状況は未確認です。'))
     else article.append(el('small',timestamp(e.reply)+' 入力 → '+timestamp(e.action)+' 操作 → '+timestamp(e.at)+' 関連する完了報告'+(e.integrated?' → '+timestamp(e.integrated)+' 統合を確認':e.integrated===null?' · 統合履歴の取得失敗':'')),pullLinks(e.refs))
   }
   if(decisionTag.test(item.body)){
