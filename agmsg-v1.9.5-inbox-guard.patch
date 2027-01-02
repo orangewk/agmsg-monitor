@@ -277,7 +277,7 @@ index 6172159..ffc7538 100644
      };
    } catch (error) {
 diff --git a/scripts/daemon/channels/codex-queue.mjs b/scripts/daemon/channels/codex-queue.mjs
-index a66487c..b5ebfcd 100644
+index a66487c..c895923 100644
 --- a/scripts/daemon/channels/codex-queue.mjs
 +++ b/scripts/daemon/channels/codex-queue.mjs
 @@ -2,6 +2,7 @@
@@ -342,7 +342,7 @@ index a66487c..b5ebfcd 100644
  }) {
    let stopped = false;
    const book = createSeatBook(now);
-+  const guard = createInboxGuard(now, ticks);
++  const guard = createInboxGuard(now, ticks, 900_000);
    let rosterReasons = new Map();
    let activeController = null;
    let activePoll = null;
@@ -449,7 +449,7 @@ index a66487c..b5ebfcd 100644
      async stop() {
 diff --git a/scripts/daemon/channels/inbox-guard.mjs b/scripts/daemon/channels/inbox-guard.mjs
 new file mode 100644
-index 0000000..4e3c05d
+index 0000000..0c198d7
 --- /dev/null
 +++ b/scripts/daemon/channels/inbox-guard.mjs
 @@ -0,0 +1,53 @@
@@ -458,7 +458,7 @@ index 0000000..4e3c05d
 +// A lost wakeup must not hide later work indefinitely.
 +export const MAX_HOLD_MS = 180_000;
 +
-+export function createInboxGuard(now, ticks) {
++export function createInboxGuard(now, ticks, maxHoldMs = MAX_HOLD_MS) {
 +  const retries = new Map();
 +  const rows = new Map();
 +  return {
@@ -486,7 +486,7 @@ index 0000000..4e3c05d
 +        return false;
 +      }
 +      const elapsed = ticks() - row.at;
-+      const hold = snapshot.unread && snapshot.previousUnread === true && elapsed >= 0 && elapsed < MAX_HOLD_MS;
++      const hold = snapshot.unread && snapshot.previousUnread === true && elapsed >= 0 && elapsed < maxHoldMs;
 +      if (hold && !row.holding) {
 +        row.count++;
 +        row.last = now();

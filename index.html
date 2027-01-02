@@ -803,7 +803,7 @@ function showLoops(service){
     const g=s.inboxGuard
     guardList.append(el('small',teamLabel(s.team)+' / '+s.name+'　'+g.count+' 回 · '+day.format(g.last)+' '+clock.format(g.last)+(g.holding?' · 集約中':'')))
   }
-  guardList.append(el('small','前回分が未読の間は追加通知をまとめます。既読後または最長3分後に、残っている新着だけを通知します。'))
+  guardList.append(el('small','前回分が未読の間は追加通知をまとめます。このパッチの集約上限はCodexが15分、Claude Codeが3分です。既読後は残った新着を次の巡回で通知します。'))
   const hits=seats.filter(s=>s.inboxScan?.alert).sort((a,b)=>b.inboxScan.alert.last-a.inboxScan.alert.last)
   const box=byId('loops')
   const key=JSON.stringify([hits.map(s=>[s.team,s.name,s.inboxScan.alert.start]),repeats])
